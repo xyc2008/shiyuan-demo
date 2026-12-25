@@ -83,6 +83,60 @@ cd /c/Users/xyc/Desktop/shiyuan-demo/backend
 
 测试用临时 SQLite 库，不会碰 `shiyuan_demo.db`。
 
+## 分支与协作约定
+
+采用轻量 Git Flow，两条长期分支 + 三类短分支：
+
+| 分支 | 用途 | 规则 |
+| --- | --- | --- |
+| `main` | 稳定线，随时可演示、可交初赛 | 只接受 `develop` 的合并，节点上打 tag（`v0.1.0` 是首版基线）；不直接在上面写代码 |
+| `develop` | 日常集成线 | 所有改动经 PR 合入；保持可跑、测试为绿 |
+| `feature/<主题>` | 新功能 | 从 `develop` 拉出，PR 合回 `develop` 后删掉 |
+| `fix/<主题>` | 修 bug | 同上 |
+| `chore/<主题>` | 工程杂务（依赖、脚本、配置、文档） | 同上 |
+
+例：`feature/voice-input`、`fix/upload-empty-file`、`chore/repo-conventions`。主题用小写短横线，不要用中文和空格。
+
+### 一次改动的流程
+
+```bash
+cd /c/Users/xyc/Desktop/shiyuan-demo
+git checkout develop && git pull --ff-only
+git checkout -b feature/xxx
+# 写代码……
+cd backend && ../.venv/Scripts/python.exe -m pytest -q
+cd .. && git add -A && git commit -m "feat: 一句话说清改了什么"
+git push -u origin feature/xxx
+# 到 GitHub 开 PR：base 选 develop，review 通过后 Squash and merge，再删掉这个分支
+git checkout develop && git pull --ff-only
+git branch -d feature/xxx
+```
+
+### 提交信息
+
+`feat: / fix: / chore: / docs: / test: / refactor: ` + 中文一句话（例如 `fix: 上传失败时中止本次完成`）。一个提交只做一件事。
+
+### 合并前检查
+
+- 后端：`cd backend && ../.venv/Scripts/python.exe -m pytest -q` 全绿。
+- Android：`cd android/ShiyuanApp && ./gradlew assembleDebug` 通过（改了 `android/` 才需要）。
+- 不动 `.venv/`、`.toolchain/`、`local.properties`、`backend/.env`、`*.db`、上传目录，这些都在 `.gitignore` 里。
+
+### 发布节点
+
+```bash
+git checkout main && git merge --ff-only develop && git push origin main
+git checkout develop
+git tag -a v0.2.0 -m "一句话说明这一版多了什么" && git push origin v0.2.0
+```
+
+版本号按 `v主.次.修`：能演示的新能力加「次」，小修补「修」。初赛提交（2027-01-08）前把 `develop` 合进 `main` 并打最终 tag。
+
+### 文件层面的约定
+
+- `.gitattributes` 钉住换行符：仓库里一律 LF，`gradlew.bat` 保持 CRLF，二进制文件不参与转换。Windows 上 `core.autocrlf=true` 也不会把 `gradlew` 提交成 CRLF。
+- `.editorconfig` 是编辑器格式约定（UTF-8、LF、4 空格缩进、JSON/YAML 2 空格），VS Code / Android Studio / IDEA 会自动识别。
+
 ## 本地工具链（`.toolchain/`，不入库）
 
 本机没有全局的 Android SDK / MySQL，为了能真编译 App、真建 MySQL 表，把需要的工具放在工程自有的 `.toolchain/` 下（已加进 `.gitignore`，约 1.8G，别拷进仓库）：
