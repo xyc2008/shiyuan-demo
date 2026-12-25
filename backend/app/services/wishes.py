@@ -8,8 +8,8 @@ from ..errors import ApiError
 from ..models import User, Wish, WishClarification, new_id, utcnow
 from .matching import build_recommendations
 from .wish_parser import (
-    CLARIFICATION_QUESTIONS,
     clarification_label,
+    clarification_question,
     next_clarification_field,
     parse_clarification_value,
     parse_wish,
@@ -91,7 +91,7 @@ def create_wish(db: Session, user: User, payload) -> dict:
         daily_minutes=parsed.daily_minutes,
     )
     if field_name is not None:
-        question = CLARIFICATION_QUESTIONS[field_name]
+        question = clarification_question(field_name, wish.interest)
         db.add(
             WishClarification(
                 wish_id=wish.id,
@@ -128,7 +128,9 @@ def answer_clarification(db: Session, user: User, wish_id: str, payload) -> dict
             raise ApiError(422, "INVALID_OPTION", "这个选项不对，请重新选一下")
 
         clarification.selected_value = payload.selected_value
-        clarification.selected_label = clarification_label(clarification.field_name, payload.selected_value)
+        clarification.selected_label = clarification_label(
+            clarification.field_name, payload.selected_value, wish.interest
+        )
         if clarification.field_name == "experience":
             wish.experience = value
         elif clarification.field_name == "has_balcony":

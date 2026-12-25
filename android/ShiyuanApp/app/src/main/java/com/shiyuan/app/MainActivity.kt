@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -26,7 +28,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -34,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -46,8 +51,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.IOException
 
-private data class Candidate(val taskId: String, val code: String, val title: String, val reason: String)
+private const val PREFS_NAME = "shiyuan_prefs"
+private const val KEY_TOKEN = "access_token"
+private const val KEY_BASE_URL = "base_url"
+private const val MAX_PHOTO_BYTES = 5 * 1024 * 1024
+
+private enum class Health { CHECKING, CONNECTED, FAILED }
+
+private data class Candidate(
+    val taskId: String,
+    val code: String,
+    val title: String,
+    val difficulty: Int,
+    val minMinutes: Int,
+    val reason: String,
+)
 
 private data class TaskCard(
     val planId: String,
@@ -62,9 +82,22 @@ private data class TaskCard(
     val variantNo: Int,
 )
 
-private data class Suggestion(val adjustmentId: String, val message: String)
+private data class Suggestion(
+    val adjustmentId: String,
+    val message: String,
+    val fromTaskTitle: String,
+    val fromDifficulty: Int,
+    val toTaskTitle: String?,
+    val toDifficulty: Int?,
+    val variantAfter: Int?,
+)
 
-private data class WorkItem(val title: String, val imageUrl: String?)
+private data class WorkItem(
+    val title: String,
+    val note: String,
+    val imageUrl: String?,
+    val completedAt: String,
+)
 
 private class PickedPhoto(
     val bytes: ByteArray,
@@ -74,26 +107,51 @@ private class PickedPhoto(
 )
 
 private sealed interface Screen {
-    data object Input : Screen
+    data object Home : Screen
+    data class Input(val draft: String = "") : Screen
+    data class Confirm(val text: String) : Screen
     data class Clarify(val question: String, val options: List<Pair<String, String>>) : Screen
     data class Candidates(val fallback: Boolean, val items: List<Candidate>) : Screen
     data class DoTask(val card: TaskCard, val suggestion: Suggestion?) : Screen
-    data class Done(val works: List<WorkItem>) : Screen
-    data class Failed(val message: String) : Screen
+    data class Done(val work: WorkItem?) : Screen
+    data class Works(val items: List<WorkItem>) : Screen
+    data class Failed(val message: String, val back: Screen) : Screen
 }
 
 private fun JSONObject.text(key: String): String = if (isNull(key)) "" else optString(key, "")
 
-private class ShiyuanSession {
-    var screen by mutableStateOf<Screen>(Screen.Input)
+private fun JSONObject.textOrNull(key: String): String? =
+    if (isNull(key)) null else optString(key, "").ifEmpty { null }
+
+private class ShiyuanSession(context: Context) {
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    var screen by mutableStateOf<Screen>(Screen.Home)
         private set
     var busy by mutableStateOf(false)
+        private set
+    var health by mutableStateOf(Health.CHECKING)
+        private set
+    var healthIssue by mutableStateOf<String?>(null)
+        private set
+    var serverUrl by mutableStateOf(BuildConfig.API_BASE)
         private set
 
     private var token: String? = null
     private var wishId: String? = null
     private var attemptId: String? = null
     private var attemptItemId: String? = null
+
+    init {
+        prefs.getString(KEY_BASE_URL, null)?.takeIf { it.isNotBlank() }?.let { saved ->
+            serverUrl = saved
+            ShiyuanApi.baseUrl = saved
+        }
+        prefs.getString(KEY_TOKEN, null)?.takeIf { it.isNotBlank() }?.let { saved ->
+            token = saved
+            ShiyuanApi.token = saved
+        }
+    }
 
     fun launch(scope: CoroutineScope, block: suspend () -> Unit) {
         if (busy) return
@@ -102,48 +160,131 @@ private class ShiyuanSession {
             try {
                 block()
             } catch (e: Exception) {
-                screen = Screen.Failed(e.message ?: "出了点问题，请再试一次")
+                val message = when (e) {
+                    is ApiError -> e.message ?: "出了点问题，请再试一次"
+                    is IOException -> "连不上服务，请检查网络或服务器地址"
+                    else -> e.message ?: "出了点问题，请再试一次"
+                }
+                val current = screen
+                screen = Screen.Failed(message, if (current is Screen.Failed) current.back else current)
             } finally {
                 busy = false
             }
         }
     }
 
-    fun reset() {
+    fun goHome() {
+        screen = Screen.Home
+    }
+
+    fun backTo(target: Screen) {
+        screen = target
+    }
+
+    fun openInput() {
         wishId = null
         attemptId = null
         attemptItemId = null
-        screen = Screen.Input
+        screen = Screen.Input()
     }
 
-    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+    fun editWish(text: String) {
+        screen = Screen.Input(text)
+    }
+
+    fun confirmWish(text: String) {
+        screen = Screen.Confirm(text)
+    }
+
+    fun changeServerUrl(raw: String) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return
+        val withScheme =
+            if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) trimmed
+            else "http://$trimmed"
+        val normalized = withScheme.trimEnd('/')
+        if (normalized == serverUrl) return
+        serverUrl = normalized
+        ShiyuanApi.baseUrl = normalized
+        token = null
+        ShiyuanApi.token = null
+        prefs.edit().putString(KEY_BASE_URL, normalized).remove(KEY_TOKEN).apply()
+        health = Health.CHECKING
+        healthIssue = null
+    }
+
+    private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
+
+    private fun saveToken(value: String?) {
+        token = value
+        ShiyuanApi.token = value
+        val editor = prefs.edit()
+        if (value == null) editor.remove(KEY_TOKEN) else editor.putString(KEY_TOKEN, value)
+        editor.apply()
+    }
 
     private suspend fun ensureToken() {
         if (token != null) return
         val resp = io { ShiyuanApi.post("/api/v1/users/anonymous") }
-        val fresh = resp.getString("access_token")
-        token = fresh
-        ShiyuanApi.token = fresh
+        saveToken(resp.getString("access_token"))
+    }
+
+    private suspend fun <T> authed(block: () -> T): T {
+        ensureToken()
+        return try {
+            block()
+        } catch (e: ApiError) {
+            if (e.code == "INVALID_TOKEN") {
+                saveToken(null)
+                ensureToken()
+                block()
+            } else {
+                throw e
+            }
+        }
+    }
+
+    suspend fun checkHealth() {
+        health = Health.CHECKING
+        healthIssue = null
+        try {
+            val body = io { ShiyuanApi.get("/healthz") }
+            if (body.optString("status") == "ok") {
+                health = Health.CONNECTED
+            } else {
+                health = Health.FAILED
+                healthIssue = "服务返回不正常"
+            }
+        } catch (e: IOException) {
+            health = Health.FAILED
+            healthIssue = "连不上服务器，请检查网络或地址"
+        } catch (e: Exception) {
+            health = Health.FAILED
+            healthIssue = e.message ?: "连不上服务器"
+        }
     }
 
     suspend fun submitWish(content: String) {
-        ensureToken()
         val wish = io {
-            ShiyuanApi.post(
-                "/api/v1/wishes",
-                JSONObject().put("content", content).put("input_mode", "TEXT"),
-            )
+            authed {
+                ShiyuanApi.post(
+                    "/api/v1/wishes",
+                    JSONObject().put("content", content).put("input_mode", "TEXT"),
+                )
+            }
         }
         wishId = wish.getString("wish_id")
         val clarification = wish.optJSONObject("clarification")
-        if (wish.getString("status") == "NEEDS_CLARIFICATION" && clarification != null) {
+        if (wish.optString("status") == "NEEDS_CLARIFICATION" && clarification != null) {
             val options = ArrayList<Pair<String, String>>()
-            val array = clarification.getJSONArray("options")
-            for (i in 0 until array.length()) {
-                val item = array.getJSONObject(i)
-                options.add(item.getString("value") to item.getString("label"))
+            val array = clarification.optJSONArray("options")
+            if (array != null) {
+                for (i in 0 until array.length()) {
+                    val item = array.getJSONObject(i)
+                    options.add(item.getString("value") to item.getString("label"))
+                }
             }
-            screen = Screen.Clarify(clarification.getString("question_text"), options)
+            screen = Screen.Clarify(clarification.text("question_text"), options)
         } else {
             loadCandidates()
         }
@@ -152,25 +293,29 @@ private class ShiyuanSession {
     suspend fun answer(value: String?) {
         val id = wishId ?: return
         val body = if (value == null) JSONObject().put("skipped", true) else JSONObject().put("selected_value", value)
-        io { ShiyuanApi.post("/api/v1/wishes/$id/clarifications", body) }
+        io { authed { ShiyuanApi.post("/api/v1/wishes/$id/clarifications", body) } }
         loadCandidates()
     }
 
     private suspend fun loadCandidates() {
         val id = wishId ?: return
-        val rec = io { ShiyuanApi.get("/api/v1/wishes/$id/recommendations") }
+        val rec = io { authed { ShiyuanApi.get("/api/v1/wishes/$id/recommendations") } }
         val items = ArrayList<Candidate>()
-        val array = rec.getJSONArray("candidates")
-        for (i in 0 until array.length()) {
-            val item = array.getJSONObject(i)
-            items.add(
-                Candidate(
-                    taskId = item.getString("task_id"),
-                    code = item.getString("code"),
-                    title = item.getString("title"),
-                    reason = item.text("reason"),
+        val array = rec.optJSONArray("candidates")
+        if (array != null) {
+            for (i in 0 until array.length()) {
+                val item = array.getJSONObject(i)
+                items.add(
+                    Candidate(
+                        taskId = item.getString("task_id"),
+                        code = item.getString("code"),
+                        title = item.getString("title"),
+                        difficulty = item.optInt("difficulty", 1),
+                        minMinutes = item.optInt("min_minutes", 10),
+                        reason = item.text("reason"),
+                    )
                 )
-            )
+            }
         }
         screen = Screen.Candidates(rec.optBoolean("fallback"), items)
     }
@@ -178,13 +323,17 @@ private class ShiyuanSession {
     suspend fun startPlan(taskId: String) {
         val id = wishId ?: return
         val plan = io {
-            ShiyuanApi.post("/api/v1/plans", JSONObject().put("wish_id", id).put("start_task_id", taskId))
+            authed {
+                ShiyuanApi.post("/api/v1/plans", JSONObject().put("wish_id", id).put("start_task_id", taskId))
+            }
         }
         loadCurrent(plan.getString("plan_id"))
     }
 
     private suspend fun loadCurrent(planId: String) {
-        val current = io { ShiyuanApi.get("/api/v1/plans/$planId/current-task") }
+        val current = io { authed { ShiyuanApi.get("/api/v1/plans/$planId/current-task") } }
+        attemptId = null
+        attemptItemId = null
         screen = Screen.DoTask(readCard(current, planId, 1), null)
     }
 
@@ -209,7 +358,9 @@ private class ShiyuanSession {
 
     private suspend fun ensureAttempt(card: TaskCard): String {
         if (attemptId != null && attemptItemId == card.planItemId) return attemptId!!
-        val attempt = io { ShiyuanApi.post("/api/v1/attempts", JSONObject().put("plan_item_id", card.planItemId)) }
+        val attempt = io {
+            authed { ShiyuanApi.post("/api/v1/attempts", JSONObject().put("plan_item_id", card.planItemId)) }
+        }
         val fresh = attempt.getString("attempt_id")
         attemptId = fresh
         attemptItemId = card.planItemId
@@ -218,35 +369,52 @@ private class ShiyuanSession {
 
     suspend fun complete(card: TaskCard, rating: String, note: String, photo: PickedPhoto?) {
         val id = ensureAttempt(card)
-        val body = JSONObject().put("self_rating", rating)
-        if (note.isNotBlank()) body.put("note", note)
-        if (photo != null) {
-            val asset = io { ShiyuanApi.upload("/api/v1/assets", photo.bytes, photo.filename, photo.mime) }
-            body.put("image_asset_id", asset.getString("asset_id"))
-        }
-        val result = io { ShiyuanApi.post("/api/v1/attempts/$id/complete", body) }
-        attemptId = null
-        attemptItemId = null
-        val next = result.optJSONObject("next")
-        if (next == null) {
-            val works = io { ShiyuanApi.get("/api/v1/works") }
-            val items = ArrayList<WorkItem>()
-            val array = works.optJSONArray("items")
-            if (array != null) for (i in 0 until array.length()) {
-                val item = array.getJSONObject(i)
-                val imageUrl = if (item.isNull("image_url")) null else item.optString("image_url").ifEmpty { null }
-                items.add(WorkItem(item.text("title"), imageUrl))
+        try {
+            val body = JSONObject().put("self_rating", rating)
+            if (note.isNotBlank()) body.put("note", note.trim())
+            if (photo != null) {
+                val asset = io {
+                    authed { ShiyuanApi.upload("/api/v1/assets", photo.bytes, photo.filename, photo.mime) }
+                }
+                body.put("image_asset_id", asset.getString("asset_id"))
             }
-            screen = Screen.Done(items)
-        } else {
-            screen = Screen.DoTask(readCard(next, card.planId, card.total), null)
+            val result = io { authed { ShiyuanApi.post("/api/v1/attempts/$id/complete", body) } }
+            attemptId = null
+            attemptItemId = null
+            val next = result.optJSONObject("next")
+            if (next == null) {
+                screen = Screen.Done(result.optJSONObject("work")?.let { readWork(it) })
+            } else {
+                screen = Screen.DoTask(readCard(next, card.planId, card.total), null)
+            }
+        } catch (e: ApiError) {
+            if (e.code == "ATTEMPT_STALE" || e.code == "ATTEMPT_NOT_ACTIVE") {
+                attemptId = null
+                attemptItemId = null
+                loadCurrent(card.planId)
+            } else {
+                throw e
+            }
         }
+    }
+
+    suspend fun askHelp(card: TaskCard) {
+        val id = ensureAttempt(card)
+        val result = io {
+            authed {
+                ShiyuanApi.post("/api/v1/attempts/$id/feedback", JSONObject().put("used_help", true))
+            }
+        }
+        val suggestion = result.optJSONObject("suggestion")
+        screen = Screen.DoTask(card, suggestion?.let { readSuggestion(it) })
     }
 
     suspend fun reportTooHard(card: TaskCard) {
         val id = ensureAttempt(card)
         val result = io {
-            ShiyuanApi.post("/api/v1/attempts/$id/feedback", JSONObject().put("self_rating", "TOO_HARD"))
+            authed {
+                ShiyuanApi.post("/api/v1/attempts/$id/feedback", JSONObject().put("self_rating", "TOO_HARD"))
+            }
         }
         val suggestion = result.optJSONObject("suggestion")
         screen = Screen.DoTask(card, suggestion?.let { readSuggestion(it) })
@@ -254,7 +422,7 @@ private class ShiyuanSession {
 
     suspend fun giveUp(card: TaskCard) {
         val id = ensureAttempt(card)
-        val result = io { ShiyuanApi.post("/api/v1/attempts/$id/abandon", JSONObject()) }
+        val result = io { authed { ShiyuanApi.post("/api/v1/attempts/$id/abandon", JSONObject()) } }
         attemptId = null
         attemptItemId = null
         val suggestion = result.optJSONObject("suggestion")
@@ -262,14 +430,40 @@ private class ShiyuanSession {
     }
 
     suspend fun decide(card: TaskCard, adjustmentId: String, decision: String) {
-        io { ShiyuanApi.post("/api/v1/difficulty-decisions/$adjustmentId", JSONObject().put("decision", decision)) }
-        attemptId = null
-        attemptItemId = null
+        io {
+            authed {
+                ShiyuanApi.post("/api/v1/difficulty-decisions/$adjustmentId", JSONObject().put("decision", decision))
+            }
+        }
         loadCurrent(card.planId)
     }
 
-    private fun readSuggestion(json: JSONObject) =
-        Suggestion(json.getString("adjustment_id"), json.text("message"))
+    suspend fun refreshWorks() {
+        val works = io { authed { ShiyuanApi.get("/api/v1/works") } }
+        val items = ArrayList<WorkItem>()
+        val array = works.optJSONArray("items")
+        if (array != null) {
+            for (i in 0 until array.length()) items.add(readWork(array.getJSONObject(i)))
+        }
+        screen = Screen.Works(items)
+    }
+
+    private fun readWork(json: JSONObject) = WorkItem(
+        title = json.text("title"),
+        note = json.text("note"),
+        imageUrl = json.textOrNull("image_url"),
+        completedAt = json.text("completed_at").take(10),
+    )
+
+    private fun readSuggestion(json: JSONObject) = Suggestion(
+        adjustmentId = json.text("adjustment_id"),
+        message = json.text("message"),
+        fromTaskTitle = json.text("from_task_title"),
+        fromDifficulty = json.optInt("from_difficulty", 0),
+        toTaskTitle = json.textOrNull("to_task_title"),
+        toDifficulty = if (json.isNull("to_difficulty")) null else json.optInt("to_difficulty"),
+        variantAfter = if (json.isNull("variant_after")) null else json.optInt("variant_after"),
+    )
 }
 
 class MainActivity : ComponentActivity() {
@@ -287,8 +481,12 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun ShiyuanRoot() {
-    val session = remember { ShiyuanSession() }
+    val context = LocalContext.current
+    val session = remember { ShiyuanSession(context.applicationContext) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        session.launch(scope) { session.checkHealth() }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -297,11 +495,14 @@ private fun ShiyuanRoot() {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         when (val state = session.screen) {
-            is Screen.Input -> InputScreen(session, scope)
+            is Screen.Home -> HomeScreen(session, scope)
+            is Screen.Input -> InputScreen(state, session)
+            is Screen.Confirm -> ConfirmScreen(state, session, scope)
             is Screen.Clarify -> ClarifyScreen(state, session, scope)
             is Screen.Candidates -> CandidatesScreen(state, session, scope)
             is Screen.DoTask -> DoTaskScreen(state, session, scope)
-            is Screen.Done -> DoneScreen(state, session)
+            is Screen.Done -> DoneScreen(state, session, scope)
+            is Screen.Works -> WorksScreen(state, session, scope)
             is Screen.Failed -> FailedScreen(state, session)
         }
         if (session.busy) {
@@ -311,10 +512,86 @@ private fun ShiyuanRoot() {
 }
 
 @Composable
-private fun InputScreen(session: ShiyuanSession, scope: CoroutineScope) {
-    var content by remember { mutableStateOf("") }
+private fun HomeScreen(session: ShiyuanSession, scope: CoroutineScope) {
+    var editingUrl by remember { mutableStateOf(false) }
     Text("拾愿", fontSize = 30.sp, fontWeight = FontWeight.Bold)
-    Text("您想做成一件什么事？说给我听听。", fontSize = 22.sp)
+    Text("您好，今天想做点什么？", fontSize = 22.sp)
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            when (session.health) {
+                Health.CHECKING -> Text("正在连接服务…", fontSize = 19.sp)
+                Health.CONNECTED -> Text("服务已连接", fontSize = 19.sp, color = Color(0xFF2E7D32))
+                Health.FAILED -> Text(
+                    "服务未连接：${session.healthIssue ?: "请检查网络"}",
+                    fontSize = 19.sp,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Text("服务器地址：${session.serverUrl}", fontSize = 18.sp)
+            if (session.health != Health.CONNECTED) {
+                QuietButton("再试一次", enabled = !session.busy) {
+                    session.launch(scope) { session.checkHealth() }
+                }
+            }
+            QuietButton("改服务器地址", enabled = !session.busy) {
+                editingUrl = true
+            }
+        }
+    }
+    BigButton("记录我的愿望", enabled = !session.busy) { session.openInput() }
+    QuietButton("我的作品", enabled = !session.busy) {
+        session.launch(scope) { session.refreshWorks() }
+    }
+    if (editingUrl) {
+        var input by remember { mutableStateOf(session.serverUrl) }
+        AlertDialog(
+            onDismissRequest = { editingUrl = false },
+            title = { Text("服务器地址", fontSize = 22.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "手机和电脑连同一个 Wi-Fi 时，填电脑的地址，比如 http://192.168.1.20:8011",
+                        fontSize = 18.sp,
+                    )
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        textStyle = LocalTextStyle.current.copy(fontSize = 19.sp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        session.changeServerUrl(input)
+                        editingUrl = false
+                        session.launch(scope) { session.checkHealth() }
+                    },
+                    enabled = input.isNotBlank(),
+                ) {
+                    Text("保存", fontSize = 19.sp)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingUrl = false }) {
+                    Text("不改了", fontSize = 18.sp)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun InputScreen(state: Screen.Input, session: ShiyuanSession) {
+    var content by remember(state.draft) { mutableStateOf(state.draft) }
+    val context = LocalContext.current
+    Text("记录我的愿望", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+    Text("您想做成一件什么事？说给我听听，或者打出来。", fontSize = 21.sp)
     OutlinedTextField(
         value = content,
         onValueChange = { content = it },
@@ -322,15 +599,38 @@ private fun InputScreen(session: ShiyuanSession, scope: CoroutineScope) {
         minLines = 3,
         textStyle = LocalTextStyle.current.copy(fontSize = 22.sp),
     )
-    BigButton("就说这一句", enabled = content.isNotBlank() && !session.busy) {
-        session.launch(scope) { session.submitWish(content.trim()) }
+    BigButton("下一步，确认一下", enabled = content.isNotBlank() && !session.busy) {
+        session.confirmWish(content.trim())
     }
-    Text("比如：我想在阳台上种点花，让我妈高兴高兴", fontSize = 16.sp)
+    QuietButton("说句话（即将开放）") {
+        Toast.makeText(context, "语音输入还在准备中，先打字吧", Toast.LENGTH_SHORT).show()
+    }
+    QuietButton("回首页") { session.goHome() }
+    Text("比如：我想在阳台上种点花，让我妈高兴高兴", fontSize = 18.sp)
+}
+
+@Composable
+private fun ConfirmScreen(state: Screen.Confirm, session: ShiyuanSession, scope: CoroutineScope) {
+    var text by remember(state.text) { mutableStateOf(state.text) }
+    Text("我听到的是这句", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+    Text("您看看对不对，不对就点一下改一改。", fontSize = 21.sp)
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it },
+        modifier = Modifier.fillMaxWidth(),
+        minLines = 3,
+        textStyle = LocalTextStyle.current.copy(fontSize = 22.sp),
+    )
+    BigButton("就这一句，确认", enabled = text.isNotBlank() && !session.busy) {
+        session.launch(scope) { session.submitWish(text.trim()) }
+    }
+    QuietButton("回去改一改", enabled = !session.busy) { session.editWish(text) }
+    QuietButton("回首页", enabled = !session.busy) { session.goHome() }
 }
 
 @Composable
 private fun ClarifyScreen(state: Screen.Clarify, session: ShiyuanSession, scope: CoroutineScope) {
-    Text("还差一句话", fontSize = 16.sp)
+    Text("还差一句话", fontSize = 18.sp)
     Text(state.question, fontSize = 26.sp, fontWeight = FontWeight.Bold)
     state.options.forEach { (value, label) ->
         BigButton(label, enabled = !session.busy) {
@@ -340,13 +640,14 @@ private fun ClarifyScreen(state: Screen.Clarify, session: ShiyuanSession, scope:
     QuietButton("说不清，先跳过", enabled = !session.busy) {
         session.launch(scope) { session.answer(null) }
     }
+    QuietButton("回首页", enabled = !session.busy) { session.goHome() }
 }
 
 @Composable
 private fun CandidatesScreen(state: Screen.Candidates, session: ShiyuanSession, scope: CoroutineScope) {
     Text("我想到这几件事，您挑一件", fontSize = 26.sp, fontWeight = FontWeight.Bold)
     if (state.fallback) {
-        Text("这个我还在学，先给您几件通用的入门小事。", fontSize = 17.sp)
+        Text("这个我还在学，先给您几件通用的入门小事。", fontSize = 18.sp)
     }
     state.items.forEach { candidate ->
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -355,7 +656,8 @@ private fun CandidatesScreen(state: Screen.Candidates, session: ShiyuanSession, 
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("${candidate.code}　${candidate.title}", fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                if (candidate.reason.isNotBlank()) Text(candidate.reason, fontSize = 17.sp)
+                Text("难度 ${candidate.difficulty} 级 · 大约 ${candidate.minMinutes} 分钟", fontSize = 18.sp)
+                if (candidate.reason.isNotBlank()) Text(candidate.reason, fontSize = 18.sp)
                 Button(
                     onClick = { session.launch(scope) { session.startPlan(candidate.taskId) } },
                     enabled = !session.busy,
@@ -368,6 +670,7 @@ private fun CandidatesScreen(state: Screen.Candidates, session: ShiyuanSession, 
             }
         }
     }
+    QuietButton("回首页", enabled = !session.busy) { session.goHome() }
 }
 
 @Composable
@@ -380,44 +683,34 @@ private fun DoTaskScreen(state: Screen.DoTask, session: ShiyuanSession, scope: C
         if (uri != null) {
             scope.launch {
                 val photo = withContext(Dispatchers.IO) { loadPickedPhoto(context, uri) }
-                if (photo != null) picked = photo
+                if (photo != null) {
+                    picked = photo
+                } else {
+                    Toast.makeText(
+                        context,
+                        "这张照片读不出来或太大了，请换一张 5MB 以内的照片",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
             }
         }
     }
 
-    Text("第 ${card.position} 件　共 ${card.total} 件", fontSize = 16.sp)
+    Text("第 ${card.position} 件　共 ${card.total} 件", fontSize = 18.sp)
     Text(card.title, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-    if (card.variantNo > 1) Text("这一次换了一种讲法", fontSize = 17.sp)
-    if (card.explanationText.isNotBlank()) Text(card.explanationText, fontSize = 20.sp)
+    if (card.variantNo > 1) Text("这一次换了一种讲法", fontSize = 19.sp)
+    if (card.explanationText.isNotBlank()) Text(card.explanationText, fontSize = 21.sp)
 
     if (card.actionText.isNotBlank()) {
-        Text("怎么做", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text("怎么做", fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text(card.actionText, fontSize = 22.sp)
     }
     if (card.criteriaText.isNotBlank()) {
-        Text("做完的样子", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        Text(card.criteriaText, fontSize = 20.sp)
+        Text("做完的样子", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(card.criteriaText, fontSize = 21.sp)
     }
     if (card.materials.isNotEmpty()) {
-        Text("手边要有：" + card.materials.joinToString("、"), fontSize = 17.sp)
-    }
-
-    state.suggestion?.let { suggestion ->
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("我的建议", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text(suggestion.message, fontSize = 21.sp)
-                BigButton("好，就听这个建议", enabled = !session.busy) {
-                    session.launch(scope) { session.decide(card, suggestion.adjustmentId, "ACCEPT") }
-                }
-                QuietButton("还是按原来的做", enabled = !session.busy) {
-                    session.launch(scope) { session.decide(card, suggestion.adjustmentId, "DECLINE") }
-                }
-            }
-        }
+        Text("手边要有：" + card.materials.joinToString("、"), fontSize = 19.sp)
     }
 
     OutlinedTextField(
@@ -446,36 +739,144 @@ private fun DoTaskScreen(state: Screen.DoTask, session: ShiyuanSession, scope: C
     BigButton("我做好了", enabled = !session.busy) {
         session.launch(scope) { session.complete(card, "JUST_RIGHT", note, picked) }
     }
-    QuietButton("有点难，帮帮我", enabled = !session.busy) {
+    QuietButton("帮我一下", enabled = !session.busy) {
+        session.launch(scope) { session.askHelp(card) }
+    }
+    QuietButton("有点难", enabled = !session.busy) {
         session.launch(scope) { session.reportTooHard(card) }
     }
     QuietButton("先不做了", enabled = !session.busy) {
         session.launch(scope) { session.giveUp(card) }
     }
+    state.suggestion?.let { suggestion ->
+        SuggestionDialog(suggestion, card, session, scope)
+    }
 }
 
 @Composable
-private fun DoneScreen(state: Screen.Done, session: ShiyuanSession) {
+private fun SuggestionDialog(
+    suggestion: Suggestion,
+    card: TaskCard,
+    session: ShiyuanSession,
+    scope: CoroutineScope,
+) {
+    AlertDialog(
+        onDismissRequest = {
+            session.launch(scope) { session.decide(card, suggestion.adjustmentId, "DISMISS") }
+        },
+        title = { Text("要不要换个更容易的？", fontSize = 22.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(suggestion.message, fontSize = 19.sp)
+                val toTitle = suggestion.toTaskTitle
+                if (toTitle != null) {
+                    Text(
+                        "原来：${suggestion.fromTaskTitle}（难度 ${suggestion.fromDifficulty} 级）",
+                        fontSize = 19.sp,
+                    )
+                    Text(
+                        "换成：$toTitle（难度 ${suggestion.toDifficulty ?: suggestion.fromDifficulty} 级）",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                } else if (suggestion.variantAfter != null) {
+                    Text(
+                        "还是做「${suggestion.fromTaskTitle}」，只换一种更容易听懂的讲法。",
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Text("您同意才会换，不同意就还按原来的做。", fontSize = 18.sp)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    session.launch(scope) { session.decide(card, suggestion.adjustmentId, "ACCEPT") }
+                },
+                enabled = !session.busy,
+            ) {
+                Text("同意，换一换", fontSize = 19.sp)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = {
+                    session.launch(scope) { session.decide(card, suggestion.adjustmentId, "DECLINE") }
+                },
+                enabled = !session.busy,
+            ) {
+                Text("还是按原来的做", fontSize = 18.sp)
+            }
+        },
+    )
+}
+
+@Composable
+private fun DoneScreen(state: Screen.Done, session: ShiyuanSession, scope: CoroutineScope) {
     Text("这一轮做完了", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-    if (state.works.isEmpty()) {
-        Text("还没有作品，没关系。", fontSize = 20.sp)
-    } else {
-        Text("我的作品", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        state.works.forEach { work ->
-            Text("· ${work.title}", fontSize = 20.sp)
-            work.imageUrl?.let { url ->
-                RemoteImage(url, Modifier.fillMaxWidth().height(180.dp))
+    state.work?.let { work ->
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("刚刚完成的作品", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(work.title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                if (work.note.isNotBlank()) Text(work.note, fontSize = 19.sp)
+                work.imageUrl?.let { url ->
+                    RemoteImage(url, Modifier.fillMaxWidth().height(200.dp))
+                }
             }
         }
     }
-    BigButton("再许一个愿望") { session.reset() }
+    BigButton("看看我的作品", enabled = !session.busy) {
+        session.launch(scope) { session.refreshWorks() }
+    }
+    QuietButton("再许一个愿望", enabled = !session.busy) { session.openInput() }
+    QuietButton("回首页", enabled = !session.busy) { session.goHome() }
+}
+
+@Composable
+private fun WorksScreen(state: Screen.Works, session: ShiyuanSession, scope: CoroutineScope) {
+    Text("我的作品", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+    if (state.items.isEmpty()) {
+        Text("还没有作品。做完一件，这里就会记下来。", fontSize = 20.sp)
+    } else {
+        state.items.forEach { work ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(work.title, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    if (work.completedAt.isNotBlank()) {
+                        Text(
+                            work.completedAt,
+                            fontSize = 18.sp,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                    }
+                    if (work.note.isNotBlank()) Text(work.note, fontSize = 19.sp)
+                    work.imageUrl?.let { url ->
+                        RemoteImage(url, Modifier.fillMaxWidth().height(200.dp))
+                    }
+                }
+            }
+        }
+    }
+    BigButton("刷新", enabled = !session.busy) {
+        session.launch(scope) { session.refreshWorks() }
+    }
+    QuietButton("回首页", enabled = !session.busy) { session.goHome() }
 }
 
 @Composable
 private fun FailedScreen(state: Screen.Failed, session: ShiyuanSession) {
     Text("出了点小问题", fontSize = 26.sp, fontWeight = FontWeight.Bold)
     Text(state.message, fontSize = 20.sp)
-    BigButton("回到开头") { session.reset() }
+    BigButton("回到刚才那页") { session.backTo(state.back) }
+    QuietButton("回首页") { session.goHome() }
 }
 
 @Composable
@@ -506,6 +907,7 @@ private fun QuietButton(label: String, enabled: Boolean = true, onClick: () -> U
 
 private fun loadPickedPhoto(context: Context, uri: Uri): PickedPhoto? = runCatching {
     val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+    if (bytes.isEmpty() || bytes.size > MAX_PHOTO_BYTES) return null
     val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
     val filename = "photo." + when (mime) {
         "image/png" -> "png"

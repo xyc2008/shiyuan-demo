@@ -209,6 +209,49 @@ def test_validation_error_shape(client, auth):
     assert too_long.status_code == 422
     assert too_long.json()["error"]["code"] == "VALIDATION_ERROR"
 
+    blank = client.post("/api/v1/wishes", json={"content": "   "}, headers=auth)
+    assert blank.status_code == 422
+    assert blank.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    trimmed = client.post("/api/v1/wishes", json={"content": "  我想养花  "}, headers=auth)
+    assert trimmed.status_code == 201
+    assert trimmed.json()["raw_text"] == "我想养花"
+
+
+def test_clarification_text_matches_interest(client, auth):
+    gardening = client.post("/api/v1/wishes", json={"content": "我想养花"}, headers=auth).json()
+    assert gardening["clarification"]["question_text"] == "您以前养过花吗？"
+    assert [option["label"] for option in gardening["clarification"]["options"]] == [
+        "没养过",
+        "养过几盆",
+        "养得挺好",
+    ]
+
+    calligraphy = client.post("/api/v1/wishes", json={"content": "我想学书法"}, headers=auth).json()
+    clarification = calligraphy["clarification"]
+    assert clarification["field_name"] == "experience"
+    assert "养花" not in clarification["question_text"]
+    assert clarification["question_text"] == "您以前做过类似的事吗？"
+    assert [option["value"] for option in clarification["options"]] == [
+        "beginner",
+        "intermediate",
+        "advanced",
+    ]
+    assert [option["label"] for option in clarification["options"]] == [
+        "没做过",
+        "做过几次",
+        "做得挺熟",
+    ]
+
+    answered = client.post(
+        f"/api/v1/wishes/{calligraphy['wish_id']}/clarifications",
+        json={"selected_value": "beginner"},
+        headers=auth,
+    )
+    assert answered.status_code == 200
+    assert answered.json()["status"] == "STRUCTURED"
+    assert answered.json()["experience"] == "beginner"
+
 
 def test_other_user_cannot_read_wish(client, auth):
     wish = client.post("/api/v1/wishes", json={"content": "我想养花"}, headers=auth).json()

@@ -93,6 +93,7 @@
       <img id="task-photo-preview" class="photo" alt="" hidden>
     </div>
     <button class="btn primary" id="task-done-btn">我做完了</button>
+    <button class="btn secondary" id="task-usedhelp-btn">帮我一下</button>
     <button class="btn secondary" id="task-help-btn">有点难，帮帮我</button>
     <button class="btn secondary" id="task-abandon-btn">先不做了</button>
   </section>
@@ -412,6 +413,19 @@
     }).catch(function (e) { banner(e.message); });
   }
 
+  function doUsedHelp() {
+    ensureAttempt().then(function (id) {
+      return api("/attempts/" + id + "/feedback", { method: "POST", body: { used_help: true } });
+    }).then(function (res) {
+      if (res.suggestion) {
+        state.suggestion = res.suggestion;
+        renderSuggest(res.suggestion);
+      } else {
+        banner("记下了。卡在哪一步，可以再点一次「帮我一下」，或者点「有点难，帮帮我」。");
+      }
+    }).catch(function (e) { banner(e.message); });
+  }
+
   function doAbandon() {
     ensureAttempt().then(function (id) {
       return api("/attempts/" + id + "/abandon", { method: "POST" });
@@ -543,6 +557,7 @@
   $("choose-restart").onclick = resetToHome;
   $("task-done-btn").onclick = doComplete;
   $("task-photo").onchange = function () { setPhoto(this.files && this.files[0]); };
+  $("task-usedhelp-btn").onclick = doUsedHelp;
   $("task-help-btn").onclick = doHelp;
   $("task-abandon-btn").onclick = doAbandon;
   $("suggest-accept").onclick = function () { decide("ACCEPT"); };

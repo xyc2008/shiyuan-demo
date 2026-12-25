@@ -92,6 +92,34 @@ CLARIFICATION_QUESTIONS: dict[str, dict] = {
 
 _CLARIFY_ORDER = ("experience", "has_balcony", "daily_minutes")
 
+_GENERIC_QUESTIONS: dict[str, str] = {
+    "experience": "您以前做过类似的事吗？",
+    "has_balcony": "您家里有方便动手的地方吗？",
+    "daily_minutes": "您一次大概能花多少分钟？",
+}
+
+_GENERIC_OPTION_LABELS: dict[str, dict[str, str]] = {
+    "experience": {"beginner": "没做过", "intermediate": "做过几次", "advanced": "做得挺熟"},
+    "has_balcony": {"true": "有", "false": "没有", "unknown": "说不清"},
+}
+
+
+def clarification_question(field_name: str, interest: str | None = None) -> dict:
+    base = CLARIFICATION_QUESTIONS[field_name]
+    if interest == "gardening":
+        return {
+            "question_text": base["question_text"],
+            "options": [dict(option) for option in base["options"]],
+        }
+    labels = _GENERIC_OPTION_LABELS.get(field_name, {})
+    return {
+        "question_text": _GENERIC_QUESTIONS[field_name],
+        "options": [
+            {"value": option["value"], "label": labels.get(option["value"], option["label"])}
+            for option in base["options"]
+        ],
+    }
+
 
 @dataclass
 class ParsedWish:
@@ -208,10 +236,10 @@ def parse_clarification_value(field_name: str, value: str):
     raise ValueError(field_name)
 
 
-def clarification_label(field_name: str, value: str | None) -> str | None:
+def clarification_label(field_name: str, value: str | None, interest: str | None = None) -> str | None:
     if value is None:
         return None
-    for option in CLARIFICATION_QUESTIONS[field_name]["options"]:
+    for option in clarification_question(field_name, interest)["options"]:
         if option["value"] == value:
             return option["label"]
     return None

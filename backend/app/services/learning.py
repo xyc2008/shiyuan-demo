@@ -304,6 +304,8 @@ def _check_image_asset(db: Session, user: User, asset_id: str | None) -> None:
 
 def complete_attempt(db: Session, user: User, attempt_id: str, payload) -> dict:
     attempt, plan, item = _attempt_scope(db, user, attempt_id)
+    if attempt.task_id != item.current_task_id:
+        raise ApiError(409, "ATTEMPT_STALE", "任务已经换了，请重新开始")
 
     if attempt.status == "COMPLETED":
         record = db.scalar(select(LearningRecord).where(LearningRecord.plan_item_id == item.id))
@@ -422,6 +424,20 @@ def submit_feedback(db: Session, user: User, attempt_id: str, payload) -> dict:
     return {"attempt_id": attempt.id, "plan_item_id": item.id, "suggestion": suggestion_data}
 
 
+def _close_active_attempts(db: Session, item: PlanItem) -> None:
+    now = utcnow()
+    attempts = db.scalars(
+        select(TaskAttempt).where(
+            TaskAttempt.plan_item_id == item.id, TaskAttempt.status == "IN_PROGRESS"
+        )
+    )
+    for attempt in attempts:
+        attempt.status = "ABANDONED"
+        attempt.ended_at = now
+    if item.status == "IN_PROGRESS":
+        item.status = "AVAILABLE"
+
+
 def decide_adjustment(db: Session, user: User, adjustment_id: str, decision: str) -> dict:
     adjustment = db.get(DifficultyAdjustment, adjustment_id)
     if adjustment is None:
@@ -441,6 +457,7 @@ def decide_adjustment(db: Session, user: User, adjustment_id: str, decision: str
                 item.variant_cursor = adjustment.variant_after
                 applied = True
             if applied:
+                _close_active_attempts(db, item)
                 item.consecutive_incomplete_count = 0
                 item.help_count = 0
         db.commit()

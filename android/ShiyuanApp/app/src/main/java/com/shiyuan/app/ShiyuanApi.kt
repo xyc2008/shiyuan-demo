@@ -10,14 +10,17 @@ object ShiyuanApi {
     private const val TIMEOUT_MS = 15_000
 
     var token: String? = null
+    var baseUrl: String? = null
+
+    private fun endpoint(path: String): URL =
+        URL((baseUrl ?: BuildConfig.API_BASE).trimEnd('/') + path)
 
     fun post(path: String, body: JSONObject? = null): JSONObject = send("POST", path, body)
 
     fun get(path: String): JSONObject = send("GET", path, null)
 
     private fun send(method: String, path: String, body: JSONObject?): JSONObject {
-        val url = URL(BuildConfig.API_BASE.trimEnd('/') + path)
-        val conn = url.openConnection() as HttpURLConnection
+        val conn = endpoint(path).openConnection() as HttpURLConnection
         try {
             conn.requestMethod = method
             conn.connectTimeout = TIMEOUT_MS
@@ -43,8 +46,7 @@ object ShiyuanApi {
                 "Content-Type: $mime\r\n\r\n"
             ).toByteArray(Charsets.UTF_8)
         val tail = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
-        val url = URL(BuildConfig.API_BASE.trimEnd('/') + path)
-        val conn = url.openConnection() as HttpURLConnection
+        val conn = endpoint(path).openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
             conn.connectTimeout = TIMEOUT_MS
@@ -65,8 +67,7 @@ object ShiyuanApi {
     }
 
     fun getBytes(path: String): ByteArray {
-        val url = URL(BuildConfig.API_BASE.trimEnd('/') + path)
-        val conn = url.openConnection() as HttpURLConnection
+        val conn = endpoint(path).openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "GET"
             conn.connectTimeout = TIMEOUT_MS
@@ -84,7 +85,8 @@ object ShiyuanApi {
         val status = conn.responseCode
         val stream = if (status in 200..299) conn.inputStream else conn.errorStream
         val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-        val json = if (text.isBlank()) JSONObject() else JSONObject(text)
+        val json = runCatching { if (text.isBlank()) JSONObject() else JSONObject(text) }
+            .getOrElse { JSONObject() }
         if (status !in 200..299) {
             val err = json.optJSONObject("error")
             throw ApiError(

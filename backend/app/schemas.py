@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, PlainSerializer
+from pydantic import BaseModel, Field, PlainSerializer, field_validator
 
 
 def _iso_utc(value: datetime) -> str:
@@ -37,6 +37,13 @@ class WishCreateRequest(BaseModel):
     input_mode: Literal["TEXT", "VOICE", "PRESET"] = "TEXT"
     client_request_id: str | None = Field(default=None, max_length=36, description="客户端幂等键")
     preset_id: str | None = Field(default=None, max_length=64)
+
+    @field_validator("content", mode="before")
+    @classmethod
+    def _strip_content(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip()
+        return value
 
 
 class ClarificationAnswerRequest(BaseModel):

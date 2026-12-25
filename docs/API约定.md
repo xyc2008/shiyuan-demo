@@ -32,7 +32,7 @@ adjustment: PENDING -> ACCEPT | DECLINE | DISMISS
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/api/v1/wishes` | body `{content(1..500), input_mode:"TEXT"|"VOICE"|"PRESET", client_request_id?}` → `201 Wish`。同 (user, client_request_id) 幂等。 |
+| POST | `/api/v1/wishes` | body `{content(1..500), input_mode:"TEXT"|"VOICE"|"PRESET", client_request_id?}` → `201 Wish`。同 (user, client_request_id) 幂等。`content` 先去掉首尾空白再存，全是空白返回 `422 VALIDATION_ERROR`。 |
 | POST | `/api/v1/wishes/{wish_id}/clarifications` | body `{selected_value?}` 或 `{skipped:true}` → `200 Wish`。重复调用幂等；选项非法 `422 INVALID_OPTION`；未在追问中 `409 NO_PENDING_CLARIFICATION`。 |
 | GET | `/api/v1/wishes/{wish_id}/recommendations` | → `200 {wish_id, goal, interest, fallback, content_request_id, candidates[]}`。未答完追问 `409 CLARIFICATION_REQUIRED`。 |
 
@@ -50,7 +50,7 @@ adjustment: PENDING -> ACCEPT | DECLINE | DISMISS
 }
 ```
 
-- 追问只问一次，顺序 `experience → has_balcony → daily_minutes`；回答（或跳过）后愿望即 `STRUCTURED`，此后再调用返回 `200` 同一份 Wish（幂等）。`selected_value` 一律取 `clarification.options[].value` 的字符串（如 `"beginner"` / `"true"` / `"30"`），不是布尔或数字。
+- 追问只问一次，顺序 `experience → has_balcony → daily_minutes`；回答（或跳过）后愿望即 `STRUCTURED`，此后再调用返回 `200` 同一份 Wish（幂等）。`selected_value` 一律取 `clarification.options[].value` 的字符串（如 `"beginner"` / `"true"` / `"30"`），不是布尔或数字。追问文案按兴趣给：`interest="gardening"` 用园艺口径，其他兴趣用通用问法（如 `experience` 问「您以前做过类似的事吗？」），`options[].value` 不变。
 - 候选 `candidates[]`：`{task_id, code, title, skill_point, difficulty, min_minutes, requires_balcony, reason}`，固定 3 条。
 - `fallback=true` 表示兴趣超出当前内容范围（如书法）：返回通用入门任务，同时在 `content_requests` 落一条记录，`content_request_id` 为它。
 - `has_balcony=null` 不按阳台筛选；`daily_minutes=null` 按 15 分钟处理。
@@ -71,8 +71,8 @@ adjustment: PENDING -> ACCEPT | DECLINE | DISMISS
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | POST | `/api/v1/attempts` | body `{plan_item_id}` → `201 {attempt_id, plan_item_id, task_id, attempt_no, status, started_at}`。当前任务已有 IN_PROGRESS 尝试则复用（幂等，换讲法也复用，`attempt_no` 不变）；当前任务换成了另一个 `task_id` 则旧尝试置 `ABANDONED`、新开一次且 `attempt_no` 递增。`LOCKED → 409 TASK_LOCKED`；`COMPLETED → 409 TASK_ALREADY_COMPLETED`。 |
-| POST | `/api/v1/attempts/{attempt_id}/complete` | body `{self_rating?:"TOO_HARD"|"JUST_RIGHT", note?, image_asset_id?}` → `200 {learning_record_id, attempt_id, work, plan_status, next}`。重复调用返回同一份作品与记录；`next` 为 null 表示计划完成。 |
-| POST | `/api/v1/attempts/{attempt_id}/feedback` | body `{self_rating?, used_help:bool}` → `200 {attempt_id, plan_item_id, suggestion|null}`。仅 IN_PROGRESS，否则 `409 ATTEMPT_NOT_ACTIVE`。 |
+| POST | `/api/v1/attempts/{attempt_id}/complete` | body `{self_rating?:"TOO_HARD"|"JUST_RIGHT", note?, image_asset_id?}` → `200 {learning_record_id, attempt_id, work, plan_status, next}`。重复调用返回同一份作品与记录；`next` 为 null 表示计划完成。尝试对应的任务已被换掉返回 `409 ATTEMPT_STALE`；尝试已不在进行中（含只换了讲法）返回 `409 ATTEMPT_NOT_ACTIVE`；客户端遇到这两种应重新拉 `current-task`。 |
+| POST | `/api/v1/attempts/{attempt_id}/feedback` | body `{self_rating?, used_help:bool}` → `200 {attempt_id, plan_item_id, suggestion|null}`。仅 IN_PROGRESS，否则 `409 ATTEMPT_NOT_ACTIVE`。`used_help:true` 可单独发（不传 `self_rating`）。 |
 | POST | `/api/v1/attempts/{attempt_id}/abandon` | → `200 {attempt_id, plan_item_id, consecutive_incomplete_count, suggestion|null}`。 |
 
 `work`：`{work_id, plan_item_id, task_id, title, completed_at, note, image_asset_id, image_url}`。`image_url` 为 `/api/v1/assets/{image_asset_id}/file`（没传照片时两个字段均为 `null`）。
@@ -87,7 +87,7 @@ adjustment: PENDING -> ACCEPT | DECLINE | DISMISS
 
 - 规则（阈值 `score >= 2` 才出建议，触发优先级 `SELF_TOO_HARD > INCOMPLETE_STREAK > HELP_THRESHOLD`）：自评 `TOO_HARD` 得 2 分；同一任务连续 2 次放弃得 2 分；每次 `used_help=true` 记 1 分（按任务累计，封顶 2 分），同一任务累计求助 2 次得 2 分触发 `HELP_THRESHOLD`，单次求助 1 分不出建议。
 - `message` 给用户看，客户端据此渲染「换成更简单的《…》」「换一种讲法」「先歇一歇」。
-- `ACCEPT`：有 `to_task_id` 则换任务；否则有 `variant_after` 则换讲法（`variant_cursor = variant_after`，展示 `variant_no = variant_after + 1`）；否则 `applied=false`。`DECLINE / DISMISS` 不改动任务。
+- `ACCEPT`：有 `to_task_id` 则换任务；否则有 `variant_after` 则换讲法（`variant_cursor = variant_after`，展示 `variant_no = variant_after + 1`）；否则 `applied=false`。换任务或换讲法都会把该计划项进行中的旧尝试置 `ABANDONED`、计划项回到 `AVAILABLE`，客户端需重新 `POST /api/v1/attempts` 开新一次（`attempt_no` 递增）；旧 `attempt_id` 再调 `complete` 返回 `409 ATTEMPT_STALE`（换了任务）或 `409 ATTEMPT_NOT_ACTIVE`（只换讲法）。`DECLINE / DISMISS` 不改动任务，也不动尝试。
 - 建议只算建议，用户不接受就不改任务（D4）。
 
 ### 素材（照片）

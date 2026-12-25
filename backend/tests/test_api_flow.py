@@ -214,7 +214,16 @@ def test_feedback_creates_pending_suggestion_and_accept_switches_variant(client,
     assert repeated["applied"] is False
     assert repeated["current_task"]["variant_no"] == 2
 
-    done = _complete(client, auth, attempt["attempt_id"])
+    assert _current(client, auth, plan["plan_id"])["item_status"] == "AVAILABLE"
+    stale = client.post(
+        f"/api/v1/attempts/{attempt['attempt_id']}/complete", json={}, headers=auth
+    )
+    assert stale.status_code == 409
+    assert stale.json()["error"]["code"] == "ATTEMPT_NOT_ACTIVE"
+
+    retry = _start_attempt(client, auth, current["plan_item_id"])
+    assert retry["attempt_no"] == 2
+    done = _complete(client, auth, retry["attempt_id"])
     assert done["next"]["task"]["code"] == "G-02"
 
 
@@ -277,6 +286,13 @@ def test_accept_suggestion_switches_to_easier_task(client, auth):
     swapped = _current(client, auth, plan["plan_id"])
     assert swapped["task"]["code"] == "G-02"
     assert swapped["position"] == 3
+    assert swapped["item_status"] == "AVAILABLE"
+
+    stale = client.post(
+        f"/api/v1/attempts/{attempt['attempt_id']}/complete", json={}, headers=auth
+    )
+    assert stale.status_code == 409
+    assert stale.json()["error"]["code"] == "ATTEMPT_STALE"
 
     new_attempt = _start_attempt(client, auth, swapped["plan_item_id"])
     assert new_attempt["attempt_id"] != attempt["attempt_id"]
