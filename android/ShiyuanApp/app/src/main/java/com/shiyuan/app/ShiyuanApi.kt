@@ -19,6 +19,8 @@ object ShiyuanApi {
 
     fun get(path: String): JSONObject = send("GET", path, null)
 
+    fun patch(path: String, body: JSONObject? = null): JSONObject = send("PATCH", path, body)
+
     private fun send(method: String, path: String, body: JSONObject?): JSONObject {
         val conn = endpoint(path).openConnection() as HttpURLConnection
         try {

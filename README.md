@@ -21,7 +21,7 @@ shiyuan-demo/
 │   │   ├── security.py        anonymous token 生成与 HMAC 存储
 │   │   ├── deps.py            鉴权依赖（幂等关键约定：DEMO_MODE 固定演示用户）
 │   │   ├── errors.py          ApiError -> {"error":{"code","message"}}
-│   │   ├── api/               health / users / wishes / plans / attempts / decisions / works / assets
+│   │   ├── api/               health / users / wishes / plans / attempts / decisions / works / assets / asr
 │   │   └── services/
 │   │       ├── wish_parser.py 愿望解析（规则 + 可选 LLM，追问顺序 experience→has_balcony→daily_minutes）
 │   │       ├── llm.py         OpenAI 兼容接口封装（MockTransport 可测）
@@ -32,7 +32,7 @@ shiyuan-demo/
 │   ├── data/tasks_seed.json   30 条养花种子任务（覆盖 7 个技能点）
 │   ├── scripts/seed.py        灌种子（幂等）
 │   ├── scripts/reset_demo.py  删库 → 建表 → 灌种子
-│   ├── tests/                 51 条 pytest：规则单测 / 愿望接口 / 素材上传 / 六步全流程
+│   ├── tests/                 58 条 pytest：规则单测 / 愿望接口 / 素材上传 / 六步全流程 / 计划列表与作品补充
 │   ├── uploads/               用户上传的照片（运行时生成，已 gitignore）
 │   ├── web/index.html         适老化演示页（/demo/）
 │   ├── requirements.txt
@@ -43,10 +43,14 @@ shiyuan-demo/
 │       ├── settings.gradle.kts  build.gradle.kts  gradle.properties
 │       └── app/
 │           ├── build.gradle.kts（API_BASE 在这里改）
-│           └── src/main/
-│               ├── AndroidManifest.xml
-│               ├── java/com/shiyuan/app/{MainActivity.kt,ShiyuanApi.kt}
-│               └── res/{values,xml}
+│           └── src/
+│               ├── main/
+│               │   ├── AndroidManifest.xml
+│               │   ├── java/com/shiyuan/app/{MainActivity.kt,ShiyuanApi.kt}
+│               │   ├── java/com/shiyuan/app/ui/theme/{Color,Type,Dimens,Theme}.kt（色板/字号倍率/触控尺寸/主题）
+│               │   ├── java/com/shiyuan/app/ui/common/{A11y,ScrollHint}.kt（读屏语义/滚动提示判据）
+│               │   └── res/{values,xml}
+│               └── test/java/com/shiyuan/app/{PaletteContrastTest,ScrollHintTest}.kt（JVM 单测 13 条）
 ├── .github/
 │   ├── workflows/ci.yml       CI：后端 pytest + Android debug 编译
 │   ├── PULL_REQUEST_TEMPLATE.md
@@ -124,7 +128,7 @@ git branch -d feature/xxx
 ### 合并前检查
 
 - 后端：`cd backend && ../.venv/Scripts/python.exe -m pytest -q` 全绿。
-- Android：`cd android/ShiyuanApp && ./gradlew assembleDebug` 通过（改了 `android/` 才需要）。
+- Android：`cd android/ShiyuanApp && ./gradlew assembleDebug testDebugUnitTest` 通过（改了 `android/` 才需要）。
 - 不动 `.venv/`、`.toolchain/`、`local.properties`、`backend/.env`、`*.db`、上传目录，这些都在 `.gitignore` 里。
 
 ### 发布节点
@@ -172,7 +176,7 @@ python -m venv .venv
 .venv/Scripts/python.exe -m pip install -r backend/requirements.txt    # Linux/macOS 用 .venv/bin/python
 cd backend
 ../.venv/Scripts/python.exe scripts/reset_demo.py
-../.venv/Scripts/python.exe -m pytest -q                               # 应 51 passed
+../.venv/Scripts/python.exe -m pytest -q                               # 应 58 passed
 ```
 
 私有仓 clone 时 Git 会弹浏览器登录 GitHub（Git Credential Manager），按提示授权即可；也可以先配好 SSH key 改用 `git@github.com:xyc2008/shiyuan-demo.git`。之后按上文「分支与协作约定」拉分支干活。
@@ -210,6 +214,6 @@ export DATABASE_URL="mysql+pymysql://root@127.0.0.1:3307/shiyuan?charset=utf8mb4
 - 只做 TEXT 愿望输入：首版无语音识别、无讲解音频、无示例图（D5、D6）。
 - 作品照片：做任务时可拍或选一张照片随完成上传（`POST /api/v1/assets`），完成页与我的作品会显示；上传失败会提示并中止本次完成。
 - 难度建议只算「建议」，`PENDING` 必须由用户 ACCEPT 才生效（D4）。
-- 客户端：`/demo/` 单页是初赛演示形态；Android 原生工程 `android/ShiyuanApp` 并行推进，已用 Gradle 8.13 + Android SDK platform 34 编出 debug APK（尚未在真机/模拟器上跑过）。目前包含：首页探活并可改服务器地址、愿望输入 → 确认 → 追问 → 候选卡 → 任务卡（带难度确认弹层）→ 完成页 / 我的作品、出错兜底页；匿名 token 与服务器地址持久化（`SharedPreferences`）；「帮我一下」与「有点难」分开上报；遇到 `ATTEMPT_STALE` / `ATTEMPT_NOT_ACTIVE` 自动回到当前任务。接入说明见 [android/README.md](android/README.md)。
+- 客户端：`/demo/` 单页是初赛演示形态；Android 原生工程 `android/ShiyuanApp` 并行推进，已用 Gradle 8.13 + Android SDK platform 34 编出 debug APK（尚未在真机/模拟器上跑过）。目前包含：首页探活（「继续上次没做完的」靠 `GET /api/v1/plans`）与设置页（字号三档 / 改服务器地址 / 清空本机数据）、愿望输入 → 确认 → 追问 → 候选卡 → 任务卡（带难度确认弹层）→ 完成页 / 我的作品（按日期分组，可补一句话或照片，走 `PATCH /api/v1/works/{id}`）、出错兜底页；匿名 token、服务器地址与字号持久化（`SharedPreferences`）；「帮我一下」与「有点难」分开上报；遇到 `ATTEMPT_STALE` / `ATTEMPT_NOT_ACTIVE` 自动回到当前任务；适老化色板/64–72dp 触控目标/亮暗双主题/读屏语义有 JVM 单测守着。接入说明见 [android/README.md](android/README.md)。
 - MySQL 8 是部署目标（已确认按 MySQL 8 落地），Demo 用 SQLite 跑；`mysql_schema.sql` + `mysql_patches.sql` 已在本机 MySQL 8.0.44 上实建 14 张表，后端用 MySQL 连接串跑通全流程。
 - 提交节点：2027-01-08（D10）。

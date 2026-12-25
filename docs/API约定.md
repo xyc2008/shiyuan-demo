@@ -61,6 +61,7 @@ adjustment: PENDING -> ACCEPT | DECLINE | DISMISS
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
+| GET | `/api/v1/plans` | → `200 {items:[{plan_id, wish_id, status, total_items, completed_items, current_plan_item_id, current_task_title, created_at, completed_at}]}`，按 `created_at` 倒序，只列本人计划（断点续做用）。 |
 | POST | `/api/v1/plans` | body `{wish_id, start_task_id}` → `201 {plan_id, wish_id, status, start_task_id, total_items, current_plan_item_id}`。同一 wish 重复调用返回旧计划（幂等）。起点校验：`404 TASK_NOT_FOUND` / `422 TASK_NOT_APPROVED`（未审核）/ `422 TASK_NOT_START`（有前置任务）/ `422 TASK_NOT_IN_WISH`（兴趣对不上；`FALLBACK_REQUIRED` 的愿望允许起它的 3 个回退候选）；未 STRUCTURED `409 CLARIFICATION_REQUIRED`。 |
 | GET | `/api/v1/plans/{plan_id}/current-task` | → `200 {plan_id, plan_item_id, position, item_status, total_items, completed_items, task}`；全部完成 `409 PLAN_COMPLETED`。 |
 
@@ -109,3 +110,5 @@ adjustment: PENDING -> ACCEPT | DECLINE | DISMISS
 | --- | --- | --- |
 | GET | `/healthz` | → `{"status":"ok"}` |
 | GET | `/api/v1/works` | → `{items:[Work]}`，按完成时间倒序 |
+| PATCH | `/api/v1/works/{work_id}` | body `{note?, image_asset_id?}`（只改传了的字段）→ `200 Work`。`note` 去首尾空白，空串存 `null`，上限 300 字；`image_asset_id` 非本人或不存在 `422 ASSET_NOT_FOUND`；非本人作品与不存在一律 `404 WORK_NOT_FOUND`。完成页之后补一句话或补一张照片走这个接口。 |
+| POST | `/api/v1/asr/transcriptions` | 语音转文字契约占位。首版未接 ASR（D5），一律返回 `503 ASR_NOT_CONFIGURED`「语音转文字还没开通，请先打字告诉我们」；请求体即使带音频也不落盘。客户端收到该码应引导用户先打字输入。 |

@@ -99,6 +99,22 @@ class PlanResponse(BaseModel):
     current_plan_item_id: str | None
 
 
+class PlanSummary(BaseModel):
+    plan_id: str
+    wish_id: str
+    status: str
+    total_items: int
+    completed_items: int
+    current_plan_item_id: str | None
+    current_task_title: str | None
+    created_at: UtcDatetime
+    completed_at: UtcDatetime | None
+
+
+class PlanListResponse(BaseModel):
+    items: list[PlanSummary]
+
+
 class TaskCard(BaseModel):
     task_id: str
     code: str
@@ -211,6 +227,18 @@ class DecisionResponse(BaseModel):
     decision: str
     applied: bool
     current_task: TaskCard | None
+
+
+class WorkUpdateRequest(BaseModel):
+    note: str | None = Field(default=None, max_length=300)
+    image_asset_id: str | None = None
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def _strip_note(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
 
 class WorksResponse(BaseModel):

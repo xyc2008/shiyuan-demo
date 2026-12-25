@@ -5,10 +5,18 @@ from ..db import get_db
 from ..deps import get_current_user
 from ..errors import ApiError
 from ..models import User
-from ..schemas import CurrentTaskResponse, PlanCreateRequest, PlanResponse
+from ..schemas import CurrentTaskResponse, PlanCreateRequest, PlanListResponse, PlanResponse
 from ..services import learning
 
 router = APIRouter(prefix="/api/v1/plans", tags=["plans"])
+
+
+@router.get("", response_model=PlanListResponse)
+def list_plans(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    return {"items": learning.list_plans(db, user)}
 
 
 @router.post("", response_model=PlanResponse, status_code=201)

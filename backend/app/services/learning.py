@@ -476,3 +476,51 @@ def list_works(db: Session, user: User) -> list[dict]:
         select(Work).where(Work.user_id == user.id).order_by(Work.completed_at.desc(), Work.id)
     )
     return [_work_payload(work) for work in works]
+
+
+def list_plans(db: Session, user: User) -> list[dict]:
+    plans = list(
+        db.scalars(select(Plan).where(Plan.user_id == user.id).order_by(Plan.created_at.desc(), Plan.id))
+    )
+    result: list[dict] = []
+    for plan in plans:
+        counts = dict(
+            db.execute(
+                select(PlanItem.status, func.count())
+                .where(PlanItem.plan_id == plan.id)
+                .group_by(PlanItem.status)
+            ).all()
+        )
+        current_title = None
+        if plan.current_plan_item_id:
+            item = db.get(PlanItem, plan.current_plan_item_id)
+            task = db.get(Task, item.current_task_id) if item else None
+            current_title = task.title if task else None
+        result.append(
+            {
+                "plan_id": plan.id,
+                "wish_id": plan.wish_id,
+                "status": plan.status,
+                "total_items": int(sum(counts.values())),
+                "completed_items": int(counts.get("COMPLETED", 0)),
+                "current_plan_item_id": plan.current_plan_item_id,
+                "current_task_title": current_title,
+                "created_at": plan.created_at,
+                "completed_at": plan.completed_at,
+            }
+        )
+    return result
+
+
+def update_work(db: Session, user: User, work_id: str, payload) -> dict:
+    work = db.get(Work, work_id)
+    if work is None or work.user_id != user.id:
+        raise ApiError(404, "WORK_NOT_FOUND", "没有找到这件作品")
+    fields = payload.model_fields_set
+    if "note" in fields:
+        work.note = payload.note
+    if "image_asset_id" in fields:
+        _check_image_asset(db, user, payload.image_asset_id)
+        work.image_asset_id = payload.image_asset_id
+    db.commit()
+    return _work_payload(work)

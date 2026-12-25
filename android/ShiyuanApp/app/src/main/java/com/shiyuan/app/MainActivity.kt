@@ -9,43 +9,55 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.shiyuan.app.ui.common.announcesWhenItChanges
+import com.shiyuan.app.ui.common.asScreenTitle
+import com.shiyuan.app.ui.common.asSectionTitle
+import com.shiyuan.app.ui.common.shouldShowScrollHint
+import com.shiyuan.app.ui.theme.FontSize
+import com.shiyuan.app.ui.theme.ShiyuanDimens
+import com.shiyuan.app.ui.theme.ShiyuanTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -56,7 +68,10 @@ import java.io.IOException
 private const val PREFS_NAME = "shiyuan_prefs"
 private const val KEY_TOKEN = "access_token"
 private const val KEY_BASE_URL = "base_url"
+private const val KEY_FONT_SIZE = "font_size"
 private const val MAX_PHOTO_BYTES = 5 * 1024 * 1024
+private const val MAX_NOTE_CHARS = 300
+private val ISO_DAY = Regex("^(\\d{4})-(\\d{2})-(\\d{2})$")
 
 private enum class Health { CHECKING, CONNECTED, FAILED }
 
@@ -93,6 +108,7 @@ private data class Suggestion(
 )
 
 private data class WorkItem(
+    val workId: String,
     val title: String,
     val note: String,
     val imageUrl: String?,
@@ -108,6 +124,7 @@ private class PickedPhoto(
 
 private sealed interface Screen {
     data object Home : Screen
+    data object Settings : Screen
     data class Input(val draft: String = "") : Screen
     data class Confirm(val text: String) : Screen
     data class Clarify(val question: String, val options: List<Pair<String, String>>) : Screen
@@ -123,6 +140,14 @@ private fun JSONObject.text(key: String): String = if (isNull(key)) "" else optS
 private fun JSONObject.textOrNull(key: String): String? =
     if (isNull(key)) null else optString(key, "").ifEmpty { null }
 
+private fun formatDay(day: String): String {
+    val match = ISO_DAY.matchEntire(day) ?: return day
+    val year = match.groupValues[1]
+    val month = match.groupValues[2].trimStart('0').ifEmpty { "0" }
+    val date = match.groupValues[3].trimStart('0').ifEmpty { "0" }
+    return "${year}年${month}月${date}日"
+}
+
 private class ShiyuanSession(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -135,6 +160,8 @@ private class ShiyuanSession(context: Context) {
     var healthIssue by mutableStateOf<String?>(null)
         private set
     var serverUrl by mutableStateOf(BuildConfig.API_BASE)
+        private set
+    var fontSize by mutableStateOf(FontSize.STANDARD)
         private set
 
     private var token: String? = null
@@ -150,6 +177,9 @@ private class ShiyuanSession(context: Context) {
         prefs.getString(KEY_TOKEN, null)?.takeIf { it.isNotBlank() }?.let { saved ->
             token = saved
             ShiyuanApi.token = saved
+        }
+        prefs.getString(KEY_FONT_SIZE, null)?.let { saved ->
+            FontSize.entries.firstOrNull { it.name == saved }?.let { fontSize = it }
         }
     }
 
@@ -181,6 +211,10 @@ private class ShiyuanSession(context: Context) {
         screen = target
     }
 
+    fun openSettings() {
+        screen = Screen.Settings
+    }
+
     fun openInput() {
         wishId = null
         attemptId = null
@@ -194,6 +228,27 @@ private class ShiyuanSession(context: Context) {
 
     fun confirmWish(text: String) {
         screen = Screen.Confirm(text)
+    }
+
+    fun useFontSize(value: FontSize) {
+        if (value == fontSize) return
+        fontSize = value
+        prefs.edit().putString(KEY_FONT_SIZE, value.name).apply()
+    }
+
+    fun clearLocalData() {
+        prefs.edit().clear().apply()
+        token = null
+        ShiyuanApi.token = null
+        ShiyuanApi.baseUrl = null
+        wishId = null
+        attemptId = null
+        attemptItemId = null
+        serverUrl = BuildConfig.API_BASE
+        fontSize = FontSize.STANDARD
+        health = Health.CHECKING
+        healthIssue = null
+        screen = Screen.Home
     }
 
     fun changeServerUrl(raw: String) {
@@ -318,6 +373,19 @@ private class ShiyuanSession(context: Context) {
             }
         }
         screen = Screen.Candidates(rec.optBoolean("fallback"), items)
+    }
+
+    suspend fun resumeLatest(): Boolean {
+        val resp = io { authed { ShiyuanApi.get("/api/v1/plans") } }
+        val items = resp.optJSONArray("items") ?: return false
+        for (i in 0 until items.length()) {
+            val plan = items.getJSONObject(i)
+            if (plan.optString("status") == "ACTIVE" && !plan.isNull("current_plan_item_id")) {
+                loadCurrent(plan.getString("plan_id"))
+                return true
+            }
+        }
+        return false
     }
 
     suspend fun startPlan(taskId: String) {
@@ -448,7 +516,28 @@ private class ShiyuanSession(context: Context) {
         screen = Screen.Works(items)
     }
 
+    suspend fun updateWork(workId: String, note: String, photo: PickedPhoto?) {
+        if (workId.isBlank()) return
+        val trimmed = note.trim()
+        val body = JSONObject()
+        body.put("note", if (trimmed.isEmpty()) JSONObject.NULL else trimmed)
+        if (photo != null) {
+            val asset = io {
+                authed { ShiyuanApi.upload("/api/v1/assets", photo.bytes, photo.filename, photo.mime) }
+            }
+            body.put("image_asset_id", asset.getString("asset_id"))
+        }
+        val updated = io { authed { ShiyuanApi.patch("/api/v1/works/$workId", body) } }
+        val item = readWork(updated)
+        when (val current = screen) {
+            is Screen.Works -> screen = Screen.Works(current.items.map { if (it.workId == item.workId) item else it })
+            is Screen.Done -> screen = Screen.Done(item)
+            else -> Unit
+        }
+    }
+
     private fun readWork(json: JSONObject) = WorkItem(
+        workId = json.text("work_id"),
         title = json.text("title"),
         note = json.text("note"),
         imageUrl = json.textOrNull("image_url"),
@@ -470,11 +559,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    ShiyuanRoot()
-                }
-            }
+            ShiyuanRoot()
         }
     }
 }
@@ -483,121 +568,280 @@ class MainActivity : ComponentActivity() {
 private fun ShiyuanRoot() {
     val context = LocalContext.current
     val session = remember { ShiyuanSession(context.applicationContext) }
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) {
-        session.launch(scope) { session.checkHealth() }
+    ShiyuanTheme(fontSize = session.fontSize) {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            val scope = rememberCoroutineScope()
+            LaunchedEffect(Unit) {
+                session.launch(scope) { session.checkHealth() }
+            }
+            val scroll = rememberScrollState()
+            val showScrollHint by remember {
+                derivedStateOf {
+                    shouldShowScrollHint(scroll.viewportSize, scroll.value, scroll.canScrollForward)
+                }
+            }
+            Box(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scroll)
+                        .padding(horizontal = ShiyuanDimens.screenPadding, vertical = ShiyuanDimens.gapLg),
+                    verticalArrangement = Arrangement.spacedBy(ShiyuanDimens.gapMd),
+                ) {
+                    when (val state = session.screen) {
+                        is Screen.Home -> HomeScreen(session, scope)
+                        is Screen.Settings -> SettingsScreen(session, scope)
+                        is Screen.Input -> InputScreen(state, session)
+                        is Screen.Confirm -> ConfirmScreen(state, session, scope)
+                        is Screen.Clarify -> ClarifyScreen(state, session, scope)
+                        is Screen.Candidates -> CandidatesScreen(state, session, scope)
+                        is Screen.DoTask -> DoTaskScreen(state, session, scope)
+                        is Screen.Done -> DoneScreen(state, session, scope)
+                        is Screen.Works -> WorksScreen(state, session, scope)
+                        is Screen.Failed -> FailedScreen(state, session)
+                    }
+                    if (session.busy) {
+                        CircularProgressIndicator(modifier = Modifier.padding(top = ShiyuanDimens.gapSm))
+                    }
+                    Spacer(modifier = Modifier.height(ShiyuanDimens.gapLg))
+                }
+                if (showScrollHint) {
+                    ScrollMoreHint(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = ShiyuanDimens.gapMd),
+                    )
+                }
+            }
+        }
     }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+}
+
+// 不拦截触摸的浮标：只是提示，点在它下面的按钮照样能点上。
+@Composable
+private fun ScrollMoreHint(modifier: Modifier = Modifier) {
+    Text(
+        text = "下面还有，往下滑",
+        modifier = modifier
+            .clip(MaterialTheme.shapes.large)
+            .background(MaterialTheme.colorScheme.secondaryContainer)
+            .padding(horizontal = ShiyuanDimens.gapMd, vertical = ShiyuanDimens.gapSm),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSecondaryContainer,
+    )
+}
+
+@Composable
+private fun ScreenTitle(text: String, state: String? = null) {
+    Text(
+        text = text,
+        modifier = Modifier.asScreenTitle(state),
+        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Medium),
+    )
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text,
+        modifier = Modifier.asSectionTitle(),
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+    )
+}
+
+@Composable
+private fun ShiyuanCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
-        when (val state = session.screen) {
-            is Screen.Home -> HomeScreen(session, scope)
-            is Screen.Input -> InputScreen(state, session)
-            is Screen.Confirm -> ConfirmScreen(state, session, scope)
-            is Screen.Clarify -> ClarifyScreen(state, session, scope)
-            is Screen.Candidates -> CandidatesScreen(state, session, scope)
-            is Screen.DoTask -> DoTaskScreen(state, session, scope)
-            is Screen.Done -> DoneScreen(state, session, scope)
-            is Screen.Works -> WorksScreen(state, session, scope)
-            is Screen.Failed -> FailedScreen(state, session)
-        }
-        if (session.busy) {
-            CircularProgressIndicator(modifier = Modifier.padding(top = 8.dp))
-        }
+        content()
     }
 }
 
 @Composable
 private fun HomeScreen(session: ShiyuanSession, scope: CoroutineScope) {
-    var editingUrl by remember { mutableStateOf(false) }
-    Text("拾愿", fontSize = 30.sp, fontWeight = FontWeight.Bold)
-    Text("您好，今天想做点什么？", fontSize = 22.sp)
-    Card(modifier = Modifier.fillMaxWidth()) {
+    val context = LocalContext.current
+    Text(
+        text = "拾愿",
+        modifier = Modifier.asScreenTitle(),
+        style = MaterialTheme.typography.displaySmall,
+    )
+    Text("您好，今天想做点什么？", style = MaterialTheme.typography.titleLarge)
+    ShiyuanCard {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(ShiyuanDimens.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(ShiyuanDimens.gapMd),
         ) {
             when (session.health) {
-                Health.CHECKING -> Text("正在连接服务…", fontSize = 19.sp)
-                Health.CONNECTED -> Text("服务已连接", fontSize = 19.sp, color = Color(0xFF2E7D32))
+                Health.CHECKING -> Text(
+                    "正在连接服务…",
+                    modifier = Modifier.announcesWhenItChanges(),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Health.CONNECTED -> Text(
+                    "服务已连接",
+                    modifier = Modifier.announcesWhenItChanges(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
                 Health.FAILED -> Text(
                     "服务未连接：${session.healthIssue ?: "请检查网络"}",
-                    fontSize = 19.sp,
+                    modifier = Modifier.announcesWhenItChanges(),
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
                 )
             }
-            Text("服务器地址：${session.serverUrl}", fontSize = 18.sp)
+            Text(
+                "服务器地址：${session.serverUrl}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             if (session.health != Health.CONNECTED) {
                 QuietButton("再试一次", enabled = !session.busy) {
                     session.launch(scope) { session.checkHealth() }
                 }
             }
-            QuietButton("改服务器地址", enabled = !session.busy) {
-                editingUrl = true
-            }
         }
     }
     BigButton("记录我的愿望", enabled = !session.busy) { session.openInput() }
+    QuietButton("继续上次没做完的", enabled = !session.busy) {
+        session.launch(scope) {
+            val resumed = session.resumeLatest()
+            if (!resumed) {
+                Toast.makeText(context, "还没有没做完的任务，先记录一个愿望吧", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     QuietButton("我的作品", enabled = !session.busy) {
         session.launch(scope) { session.refreshWorks() }
     }
+    QuietButton("设置", enabled = !session.busy) { session.openSettings() }
+}
+
+@Composable
+private fun SettingsScreen(session: ShiyuanSession, scope: CoroutineScope) {
+    var editingUrl by remember { mutableStateOf(false) }
+    var confirmingReset by remember { mutableStateOf(false) }
+    ScreenTitle("设置")
+
+    SectionTitle("字号")
+    Text(
+        "觉得字小，可以调大一号，选完马上生效。",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    FontSize.entries.forEach { option ->
+        val current = session.fontSize == option
+        QuietButton(
+            label = if (current) "${option.label}（正在用）" else option.label,
+            enabled = !session.busy,
+        ) {
+            session.useFontSize(option)
+        }
+    }
+
+    SectionTitle("服务器")
+    Text(
+        session.serverUrl,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    QuietButton("改服务器地址", enabled = !session.busy) { editingUrl = true }
+
+    SectionTitle("本机数据")
+    QuietButton("清空本机数据，重新来一遍", enabled = !session.busy) { confirmingReset = true }
+
+    SectionTitle("关于")
+    Text(
+        "拾愿 ${BuildConfig.VERSION_NAME}（演示版）",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    QuietButton("回首页", enabled = !session.busy) { session.goHome() }
+
     if (editingUrl) {
-        var input by remember { mutableStateOf(session.serverUrl) }
+        ServerUrlDialog(session, scope) { editingUrl = false }
+    }
+    if (confirmingReset) {
         AlertDialog(
-            onDismissRequest = { editingUrl = false },
-            title = { Text("服务器地址", fontSize = 22.sp, fontWeight = FontWeight.Bold) },
+            onDismissRequest = { confirmingReset = false },
+            title = {
+                Text(
+                    "清空本机数据？",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+                )
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(ShiyuanDimens.gapMd)) {
                     Text(
-                        "手机和电脑连同一个 Wi-Fi 时，填电脑的地址，比如 http://192.168.1.20:8011",
-                        fontSize = 18.sp,
+                        "会清掉这台手机上的登录、服务器地址和字号设置，回到刚装好的样子。服务器里已经记下的作品不会被删。",
+                        style = MaterialTheme.typography.bodyMedium,
                     )
-                    OutlinedTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        textStyle = LocalTextStyle.current.copy(fontSize = 19.sp),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        session.changeServerUrl(input)
-                        editingUrl = false
+                    BigButton("清空本机数据", enabled = !session.busy) {
+                        confirmingReset = false
+                        session.clearLocalData()
                         session.launch(scope) { session.checkHealth() }
-                    },
-                    enabled = input.isNotBlank(),
-                ) {
-                    Text("保存", fontSize = 19.sp)
+                    }
+                    QuietButton("先不清") { confirmingReset = false }
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { editingUrl = false }) {
-                    Text("不改了", fontSize = 18.sp)
-                }
-            },
+            confirmButton = {},
         )
     }
+}
+
+@Composable
+private fun ServerUrlDialog(session: ShiyuanSession, scope: CoroutineScope, onClose: () -> Unit) {
+    var input by remember { mutableStateOf(session.serverUrl) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = {
+            Text(
+                "服务器地址",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(ShiyuanDimens.gapMd)) {
+                Text(
+                    "手机和电脑连同一个 Wi-Fi 时，填电脑的地址，比如 http://192.168.1.20:8011",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = ShiyuanDimens.buttonHeight),
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                )
+                BigButton("保存", enabled = input.isNotBlank() && !session.busy) {
+                    session.changeServerUrl(input)
+                    onClose()
+                    session.launch(scope) { session.checkHealth() }
+                }
+                QuietButton("不改了") { onClose() }
+            }
+        },
+        confirmButton = {},
+    )
 }
 
 @Composable
 private fun InputScreen(state: Screen.Input, session: ShiyuanSession) {
     var content by remember(state.draft) { mutableStateOf(state.draft) }
     val context = LocalContext.current
-    Text("记录我的愿望", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-    Text("您想做成一件什么事？说给我听听，或者打出来。", fontSize = 21.sp)
+    ScreenTitle("记录我的愿望")
+    Text("您想做成一件什么事？说给我听听，或者打出来。", style = MaterialTheme.typography.bodyLarge)
     OutlinedTextField(
         value = content,
         onValueChange = { content = it },
         modifier = Modifier.fillMaxWidth(),
         minLines = 3,
-        textStyle = LocalTextStyle.current.copy(fontSize = 22.sp),
+        textStyle = MaterialTheme.typography.bodyLarge,
     )
     BigButton("下一步，确认一下", enabled = content.isNotBlank() && !session.busy) {
         session.confirmWish(content.trim())
@@ -606,20 +850,24 @@ private fun InputScreen(state: Screen.Input, session: ShiyuanSession) {
         Toast.makeText(context, "语音输入还在准备中，先打字吧", Toast.LENGTH_SHORT).show()
     }
     QuietButton("回首页") { session.goHome() }
-    Text("比如：我想在阳台上种点花，让我妈高兴高兴", fontSize = 18.sp)
+    Text(
+        "比如：我想在阳台上种点花，让我妈高兴高兴",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
 private fun ConfirmScreen(state: Screen.Confirm, session: ShiyuanSession, scope: CoroutineScope) {
     var text by remember(state.text) { mutableStateOf(state.text) }
-    Text("我听到的是这句", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-    Text("您看看对不对，不对就点一下改一改。", fontSize = 21.sp)
+    ScreenTitle("我听到的是这句")
+    Text("您看看对不对，不对就点一下改一改。", style = MaterialTheme.typography.bodyLarge)
     OutlinedTextField(
         value = text,
         onValueChange = { text = it },
         modifier = Modifier.fillMaxWidth(),
         minLines = 3,
-        textStyle = LocalTextStyle.current.copy(fontSize = 22.sp),
+        textStyle = MaterialTheme.typography.bodyLarge,
     )
     BigButton("就这一句，确认", enabled = text.isNotBlank() && !session.busy) {
         session.launch(scope) { session.submitWish(text.trim()) }
@@ -630,8 +878,12 @@ private fun ConfirmScreen(state: Screen.Confirm, session: ShiyuanSession, scope:
 
 @Composable
 private fun ClarifyScreen(state: Screen.Clarify, session: ShiyuanSession, scope: CoroutineScope) {
-    Text("还差一句话", fontSize = 18.sp)
-    Text(state.question, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+    Text(
+        "还差一句话",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    ScreenTitle(state.question)
     state.options.forEach { (value, label) ->
         BigButton(label, enabled = !session.busy) {
             session.launch(scope) { session.answer(value) }
@@ -645,27 +897,35 @@ private fun ClarifyScreen(state: Screen.Clarify, session: ShiyuanSession, scope:
 
 @Composable
 private fun CandidatesScreen(state: Screen.Candidates, session: ShiyuanSession, scope: CoroutineScope) {
-    Text("我想到这几件事，您挑一件", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+    ScreenTitle("我想到这几件事，您挑一件")
     if (state.fallback) {
-        Text("这个我还在学，先给您几件通用的入门小事。", fontSize = 18.sp)
+        Text(
+            "这个我还在学，先给您几件通用的入门小事。",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
     state.items.forEach { candidate ->
-        Card(modifier = Modifier.fillMaxWidth()) {
+        ShiyuanCard {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(ShiyuanDimens.cardPadding),
+                verticalArrangement = Arrangement.spacedBy(ShiyuanDimens.gapSm),
             ) {
-                Text("${candidate.code}　${candidate.title}", fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                Text("难度 ${candidate.difficulty} 级 · 大约 ${candidate.minMinutes} 分钟", fontSize = 18.sp)
-                if (candidate.reason.isNotBlank()) Text(candidate.reason, fontSize = 18.sp)
-                Button(
-                    onClick = { session.launch(scope) { session.startPlan(candidate.taskId) } },
-                    enabled = !session.busy,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp),
-                ) {
-                    Text("就做这一件", fontSize = 19.sp)
+                Text(
+                    "${candidate.code}　${candidate.title}",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                )
+                Text(
+                    "难度 ${candidate.difficulty} 级 · 大约 ${candidate.minMinutes} 分钟",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (candidate.reason.isNotBlank()) {
+                    Text(candidate.reason, style = MaterialTheme.typography.bodyMedium)
+                }
+                Spacer(modifier = Modifier.height(ShiyuanDimens.gapSm))
+                BigButton("就做这一件", enabled = !session.busy) {
+                    session.launch(scope) { session.startPlan(candidate.taskId) }
                 }
             }
         }
@@ -696,29 +956,47 @@ private fun DoTaskScreen(state: Screen.DoTask, session: ShiyuanSession, scope: C
         }
     }
 
-    Text("第 ${card.position} 件　共 ${card.total} 件", fontSize = 18.sp)
-    Text(card.title, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-    if (card.variantNo > 1) Text("这一次换了一种讲法", fontSize = 19.sp)
-    if (card.explanationText.isNotBlank()) Text(card.explanationText, fontSize = 21.sp)
+    Text(
+        "第 ${card.position} 件，共 ${card.total} 件",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    ScreenTitle(card.title, state = "第 ${card.position} 件，共 ${card.total} 件")
+    if (card.variantNo > 1) {
+        Text(
+            "这一次换了一种讲法",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (card.explanationText.isNotBlank()) {
+        Text(card.explanationText, style = MaterialTheme.typography.bodyLarge)
+    }
 
     if (card.actionText.isNotBlank()) {
-        Text("怎么做", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Text(card.actionText, fontSize = 22.sp)
+        SectionTitle("怎么做")
+        Text(card.actionText, style = MaterialTheme.typography.bodyLarge)
     }
     if (card.criteriaText.isNotBlank()) {
-        Text("做完的样子", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Text(card.criteriaText, fontSize = 21.sp)
+        SectionTitle("做完的样子")
+        Text(card.criteriaText, style = MaterialTheme.typography.bodyLarge)
     }
     if (card.materials.isNotEmpty()) {
-        Text("手边要有：" + card.materials.joinToString("、"), fontSize = 19.sp)
+        Text(
+            "手边要有：" + card.materials.joinToString("、"),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 
     OutlinedTextField(
         value = note,
-        onValueChange = { note = it },
-        modifier = Modifier.fillMaxWidth(),
+        onValueChange = { if (it.length <= MAX_NOTE_CHARS) note = it },
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = ShiyuanDimens.buttonHeight),
         label = { Text("想记一句就写在这里") },
-        textStyle = LocalTextStyle.current.copy(fontSize = 19.sp),
+        textStyle = MaterialTheme.typography.bodyLarge,
     )
     picked?.bitmap?.let { bitmap ->
         Image(
@@ -764,103 +1042,120 @@ private fun SuggestionDialog(
         onDismissRequest = {
             session.launch(scope) { session.decide(card, suggestion.adjustmentId, "DISMISS") }
         },
-        title = { Text("要不要换个更容易的？", fontSize = 22.sp, fontWeight = FontWeight.Bold) },
+        title = {
+            Text(
+                "要不要换个更容易的？",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(suggestion.message, fontSize = 19.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(ShiyuanDimens.gapMd)) {
+                Text(suggestion.message, style = MaterialTheme.typography.bodyLarge)
                 val toTitle = suggestion.toTaskTitle
                 if (toTitle != null) {
                     Text(
                         "原来：${suggestion.fromTaskTitle}（难度 ${suggestion.fromDifficulty} 级）",
-                        fontSize = 19.sp,
+                        style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
                         "换成：$toTitle（难度 ${suggestion.toDifficulty ?: suggestion.fromDifficulty} 级）",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                     )
                 } else if (suggestion.variantAfter != null) {
                     Text(
                         "还是做「${suggestion.fromTaskTitle}」，只换一种更容易听懂的讲法。",
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                     )
                 }
-                Text("您同意才会换，不同意就还按原来的做。", fontSize = 18.sp)
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
+                Text(
+                    "您同意才会换，不同意就还按原来的做。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                BigButton(
+                    label = "同意，换一换",
+                    enabled = !session.busy,
+                ) {
                     session.launch(scope) { session.decide(card, suggestion.adjustmentId, "ACCEPT") }
-                },
-                enabled = !session.busy,
-            ) {
-                Text("同意，换一换", fontSize = 19.sp)
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = {
+                }
+                QuietButton(
+                    label = "还是按原来的做",
+                    enabled = !session.busy,
+                ) {
                     session.launch(scope) { session.decide(card, suggestion.adjustmentId, "DECLINE") }
-                },
-                enabled = !session.busy,
-            ) {
-                Text("还是按原来的做", fontSize = 18.sp)
+                }
             }
         },
+        confirmButton = {},
     )
 }
 
 @Composable
 private fun DoneScreen(state: Screen.Done, session: ShiyuanSession, scope: CoroutineScope) {
-    Text("这一轮做完了", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+    var editing by remember { mutableStateOf(false) }
+    ScreenTitle("这一轮做完了")
     state.work?.let { work ->
-        Card(modifier = Modifier.fillMaxWidth()) {
+        ShiyuanCard {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(ShiyuanDimens.cardPadding),
+                verticalArrangement = Arrangement.spacedBy(ShiyuanDimens.gapSm),
             ) {
-                Text("刚刚完成的作品", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text(work.title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                if (work.note.isNotBlank()) Text(work.note, fontSize = 19.sp)
+                SectionTitle("刚刚完成的作品")
+                Text(
+                    work.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                )
+                if (work.note.isNotBlank()) Text(work.note, style = MaterialTheme.typography.bodyLarge)
                 work.imageUrl?.let { url ->
                     RemoteImage(url, Modifier.fillMaxWidth().height(200.dp))
                 }
             }
         }
     }
+    if (state.work != null) {
+        QuietButton("补一句话或加张照片", enabled = !session.busy) { editing = true }
+    }
     BigButton("看看我的作品", enabled = !session.busy) {
         session.launch(scope) { session.refreshWorks() }
     }
     QuietButton("再许一个愿望", enabled = !session.busy) { session.openInput() }
     QuietButton("回首页", enabled = !session.busy) { session.goHome() }
+    if (editing) {
+        state.work?.let { work ->
+            WorkEditDialog(work, session, scope) { editing = false }
+        }
+    }
 }
 
 @Composable
 private fun WorksScreen(state: Screen.Works, session: ShiyuanSession, scope: CoroutineScope) {
-    Text("我的作品", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+    var editing by remember { mutableStateOf<WorkItem?>(null) }
+    ScreenTitle("我的作品")
     if (state.items.isEmpty()) {
-        Text("还没有作品。做完一件，这里就会记下来。", fontSize = 20.sp)
+        Text("还没有作品。做完一件，这里就会记下来。", style = MaterialTheme.typography.bodyLarge)
     } else {
+        var lastDay = ""
         state.items.forEach { work ->
-            Card(modifier = Modifier.fillMaxWidth()) {
+            val day = work.completedAt
+            if (day.isNotBlank() && day != lastDay) {
+                SectionTitle(formatDay(day))
+                lastDay = day
+            }
+            ShiyuanCard {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(ShiyuanDimens.cardPadding),
+                    verticalArrangement = Arrangement.spacedBy(ShiyuanDimens.gapSm),
                 ) {
-                    Text(work.title, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                    if (work.completedAt.isNotBlank()) {
-                        Text(
-                            work.completedAt,
-                            fontSize = 18.sp,
-                            color = MaterialTheme.colorScheme.outline,
-                        )
-                    }
-                    if (work.note.isNotBlank()) Text(work.note, fontSize = 19.sp)
+                    Text(
+                        work.title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                    )
+                    if (work.note.isNotBlank()) Text(work.note, style = MaterialTheme.typography.bodyLarge)
                     work.imageUrl?.let { url ->
                         RemoteImage(url, Modifier.fillMaxWidth().height(200.dp))
                     }
+                    Spacer(modifier = Modifier.height(ShiyuanDimens.gapSm))
+                    QuietButton("补一句话或加张照片", enabled = !session.busy) { editing = work }
                 }
             }
         }
@@ -869,12 +1164,94 @@ private fun WorksScreen(state: Screen.Works, session: ShiyuanSession, scope: Cor
         session.launch(scope) { session.refreshWorks() }
     }
     QuietButton("回首页", enabled = !session.busy) { session.goHome() }
+    editing?.let { work ->
+        WorkEditDialog(work, session, scope) { editing = null }
+    }
+}
+
+@Composable
+private fun WorkEditDialog(
+    work: WorkItem,
+    session: ShiyuanSession,
+    scope: CoroutineScope,
+    onClose: () -> Unit,
+) {
+    var note by remember(work.workId) { mutableStateOf(work.note) }
+    var picked by remember(work.workId) { mutableStateOf<PickedPhoto?>(null) }
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val photo = withContext(Dispatchers.IO) { loadPickedPhoto(context, uri) }
+                if (photo != null) {
+                    picked = photo
+                } else {
+                    Toast.makeText(
+                        context,
+                        "这张照片读不出来或太大了，请换一张 5MB 以内的照片",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = {
+            Text(
+                "补一句话或加张照片",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(ShiyuanDimens.gapMd)) {
+                Text(
+                    work.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { if (it.length <= MAX_NOTE_CHARS) note = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = ShiyuanDimens.buttonHeight),
+                    label = { Text("想记一句就写在这里") },
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                )
+                picked?.bitmap?.let { bitmap ->
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = "选好的照片",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp),
+                        contentScale = ContentScale.Crop,
+                    )
+                }
+                QuietButton(
+                    label = if (picked == null) "加一张照片" else "换一张照片",
+                    enabled = !session.busy,
+                ) {
+                    picker.launch("image/*")
+                }
+                BigButton("保存", enabled = !session.busy) {
+                    session.launch(scope) {
+                        session.updateWork(work.workId, note, picked)
+                        onClose()
+                    }
+                }
+                QuietButton("不改了", enabled = !session.busy) { onClose() }
+            }
+        },
+        confirmButton = {},
+    )
 }
 
 @Composable
 private fun FailedScreen(state: Screen.Failed, session: ShiyuanSession) {
-    Text("出了点小问题", fontSize = 26.sp, fontWeight = FontWeight.Bold)
-    Text(state.message, fontSize = 20.sp)
+    ScreenTitle("出了点小问题")
+    Text(state.message, style = MaterialTheme.typography.bodyLarge)
     BigButton("回到刚才那页") { session.backTo(state.back) }
     QuietButton("回首页") { session.goHome() }
 }
@@ -886,9 +1263,10 @@ private fun BigButton(label: String, enabled: Boolean = true, onClick: () -> Uni
         enabled = enabled,
         modifier = Modifier
             .fillMaxWidth()
-            .height(64.dp),
+            .heightIn(min = ShiyuanDimens.primaryActionHeight),
+        shape = MaterialTheme.shapes.medium,
     ) {
-        Text(label, fontSize = 21.sp, fontWeight = FontWeight.Medium)
+        Text(label, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -899,9 +1277,10 @@ private fun QuietButton(label: String, enabled: Boolean = true, onClick: () -> U
         enabled = enabled,
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp),
+            .heightIn(min = ShiyuanDimens.buttonHeight),
+        shape = MaterialTheme.shapes.medium,
     ) {
-        Text(label, fontSize = 19.sp)
+        Text(label, style = MaterialTheme.typography.labelLarge)
     }
 }
 
