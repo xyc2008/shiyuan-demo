@@ -137,6 +137,16 @@ git tag -a v0.2.0 -m "一句话说明这一版多了什么" && git push origin v
 - `.gitattributes` 钉住换行符：仓库里一律 LF，`gradlew.bat` 保持 CRLF，二进制文件不参与转换。Windows 上 `core.autocrlf=true` 也不会把 `gradlew` 提交成 CRLF。
 - `.editorconfig` 是编辑器格式约定（UTF-8、LF、4 空格缩进、JSON/YAML 2 空格），VS Code / Android Studio / IDEA 会自动识别。
 
+### 仓库设置现状
+
+本仓库是 GitHub **私有免费仓**，分支保护（branch protection）与 ruleset 都需要 GitHub Pro，实测接口返回 403 `Upgrade to GitHub Pro or make this repository public to enable this feature.`，所以线上强制规则暂时开不了：`main` 只从 `develop` 合并、不在 `main` 上直接写，目前靠人守。推送前先 `git branch --show-current` 看一眼当前分支。
+
+以后仓库转公开或升级 Pro，给 `main` 和 `develop` 各开一条保护即可，其余约定不变：
+
+- Require a pull request before merging（`main` 可要求至少 1 个 approve）
+- Block force pushes
+- 禁止直接删除 `main`
+
 ## 本地工具链（`.toolchain/`，不入库）
 
 本机没有全局的 Android SDK / MySQL，为了能真编译 App、真建 MySQL 表，把需要的工具放在工程自有的 `.toolchain/` 下（已加进 `.gitignore`，约 1.8G，别拷进仓库）：
