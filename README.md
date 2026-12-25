@@ -47,6 +47,11 @@ shiyuan-demo/
 │               ├── AndroidManifest.xml
 │               ├── java/com/shiyuan/app/{MainActivity.kt,ShiyuanApi.kt}
 │               └── res/{values,xml}
+├── .github/
+│   ├── workflows/ci.yml       CI：后端 pytest + Android debug 编译
+│   ├── PULL_REQUEST_TEMPLATE.md
+│   └── CODEOWNERS
+├── tools/hooks/pre-push       本地防误推钩子（git config core.hooksPath tools/hooks 启用）
 └── docs/
     ├── 冲突裁决与统一口径.md
     ├── API约定.md
@@ -146,6 +151,31 @@ git tag -a v0.2.0 -m "一句话说明这一版多了什么" && git push origin v
 - Require a pull request before merging（`main` 可要求至少 1 个 approve）
 - Block force pushes
 - 禁止直接删除 `main`
+
+### 组内一起开发（邀请与上手）
+
+**邀请成员**：仓库是私有的免费仓，协作者人数不限。维护者在 GitHub 网页 `Settings → Collaborators → Add people` 输入对方 GitHub 用户名，权限保持 Write（能推分支、开 PR，改不了仓库设置）；对方接受邀请后即可 clone。有新成员后把他的账号补进 `.github/CODEOWNERS`，改到对应目录会自动请求 review。
+
+**已经配好的仓库设置**（`Settings → General → Pull Requests`）：只允许 Squash merge、合并后自动删掉 PR 分支。网页合 PR 直接点「Squash and merge」即可。任务用 **Issues** 排：issue 写清要做什么，PR 描述里写 `Closes #编号`，合并后自动关闭。
+
+**每次 push 后的自动检查**：`CI`（`.github/workflows/ci.yml`）在 PR 上跑两个 job —— 后端 `pytest` 和 Android `gradlew assembleDebug`，两个都绿再合。私有免费仓每月 2000 分钟 Actions（Linux 按 1 倍计），够用，不要频繁推空提交。PR 模板在 `.github/PULL_REQUEST_TEMPLATE.md`，开 PR 时自动填好。
+
+**本地防误推钩子**：`tools/hooks/pre-push` 拦住直接推 `main`，以及删除/强推 `develop`（发布时确实要推 main 加前缀 `SHIYUAN_ALLOW_MAIN_PUSH=1`）。钩子不入 git 配置，每个 clone 要跑一次 `git config core.hooksPath tools/hooks`。它只是防手滑，不是强制手段。
+
+**新成员克隆与搭环境**（需要 Git、Python 3.13、JDK 17；Android SDK 见 [android/README.md](android/README.md)）：
+
+```bash
+git clone https://github.com/xyc2008/shiyuan-demo.git
+cd shiyuan-demo
+git config core.hooksPath tools/hooks                                  # 启用防误推钩子，每台电脑一次
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install -r backend/requirements.txt    # Linux/macOS 用 .venv/bin/python
+cd backend
+../.venv/Scripts/python.exe scripts/reset_demo.py
+../.venv/Scripts/python.exe -m pytest -q                               # 应 50 passed
+```
+
+私有仓 clone 时 Git 会弹浏览器登录 GitHub（Git Credential Manager），按提示授权即可；也可以先配好 SSH key 改用 `git@github.com:xyc2008/shiyuan-demo.git`。之后按上文「分支与协作约定」拉分支干活。
 
 ## 本地工具链（`.toolchain/`，不入库）
 
