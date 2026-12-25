@@ -1,0 +1,750 @@
+{
+  "interest": "gardening",
+  "tasks": [
+    {
+      "code": "G-01",
+      "title": "认识你的植物：说出它的名字",
+      "skill_point": "identify_plant",
+      "difficulty": 1,
+      "min_minutes": 3,
+      "requires_balcony": false,
+      "sort_order": 10,
+      "easier_code": null,
+      "depends_on": [],
+      "action_text": "看看花盆上的标签，或者用手机拍下叶子问问家人，弄清楚这盆植物叫什么名字。",
+      "criteria_text": "能说出这盆植物叫什么名字，比如茉莉、绿萝、多肉。",
+      "materials": ["花盆上的标签（没有也没关系）", "手机（可选）"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "先认识它，才知道它喜欢喝水还是喜欢晒太阳。不知道名字也不要紧，可以先问问家人或者拍张照。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "把花盆端到亮一点的地方，仔细看看叶子的形状和厚薄，再问一句家人它叫什么，很快就记住了。"
+        },
+        {
+          "variant_no": 3,
+          "is_primary": false,
+          "explanation_text": "把这盆花和您以前见过的花比一比：叶子厚不厚？是不是肉嘟嘟的？这样最容易认出它。"
+        }
+      ]
+    },
+    {
+      "code": "G-02",
+      "title": "摸一摸盆土：判断干还是湿",
+      "skill_point": "judge_watering",
+      "difficulty": 1,
+      "min_minutes": 2,
+      "requires_balcony": false,
+      "sort_order": 20,
+      "easier_code": null,
+      "depends_on": ["G-01"],
+      "action_text": "用手指轻轻按一下盆里的土，感觉一下它是干的还是湿的。",
+      "criteria_text": "能说出盆土是干的还是湿的。",
+      "materials": ["擦手用的毛巾"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "土干了才需要浇水，土还湿着就先别浇。这一步只摸土，不用浇水。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "把手指伸进土里一点点，感觉凉不凉、粘不粘手：粘手就是湿的，松开就散开就是干的。"
+        }
+      ]
+    },
+    {
+      "code": "G-03",
+      "title": "掂一掂花盆：用重量再判断一次",
+      "skill_point": "judge_watering",
+      "difficulty": 2,
+      "min_minutes": 2,
+      "requires_balcony": false,
+      "sort_order": 30,
+      "easier_code": "G-02",
+      "depends_on": ["G-02"],
+      "action_text": "双手把花盆轻轻抬起来掂一掂，感受它是轻的还是沉的。",
+      "criteria_text": "能说出花盆是轻还是沉，并说出土大概是干还是湿。",
+      "materials": [],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "浇透水的花盆会明显变沉；拿在手里轻了，多半就是土干了。掂的时候慢慢抬手，别闪着腰。"
+        }
+      ]
+    },
+    {
+      "code": "G-04",
+      "title": "浇一次水：沿着盆边慢慢浇",
+      "skill_point": "water_thoroughly",
+      "difficulty": 2,
+      "min_minutes": 5,
+      "requires_balcony": false,
+      "sort_order": 40,
+      "easier_code": null,
+      "depends_on": ["G-02"],
+      "action_text": "用杯子接一杯常温水，沿着花盆的边慢慢倒，一边倒一边看土。",
+      "criteria_text": "水都浇在盆土上，没有冲到叶子上，盆边的土都湿了。",
+      "materials": ["一杯常温水"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "慢慢浇，水才会渗进土里，不会一下从盆边流走。一次倒一点点，倒完等一等再倒。"
+        }
+      ]
+    },
+    {
+      "code": "G-05",
+      "title": "判断有没有浇透：看盆底是否出水",
+      "skill_point": "water_thoroughly",
+      "difficulty": 2,
+      "min_minutes": 3,
+      "requires_balcony": false,
+      "sort_order": 50,
+      "easier_code": "G-04",
+      "depends_on": ["G-04"],
+      "action_text": "浇完水等一两分钟，看看花盆底下的托盘里有没有水。",
+      "criteria_text": "能说出托盘里有没有水，并判断这次浇透了没有。",
+      "materials": ["花盆底下的托盘"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "盆底出水，说明水已经走到根那里了，这就是浇透了。托盘里积的水过一会儿倒掉，免得泡着根。"
+        }
+      ]
+    },
+    {
+      "code": "G-06",
+      "title": "转个方向：让背阴的一边见光",
+      "skill_point": "rotate_light",
+      "difficulty": 2,
+      "min_minutes": 3,
+      "requires_balcony": false,
+      "sort_order": 60,
+      "easier_code": null,
+      "depends_on": [],
+      "action_text": "看看花盆哪一边的叶子离光远，把花盆转半圈，让那一边朝着光。",
+      "criteria_text": "花盆转好了，原来背阴的那一边现在朝着有光的地方。",
+      "materials": [],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "植物会朝着光长。隔几天转一转花盆，它才不会长歪。"
+        }
+      ]
+    },
+    {
+      "code": "G-07",
+      "title": "找到最适合的窗台",
+      "skill_point": "rotate_light",
+      "difficulty": 3,
+      "min_minutes": 5,
+      "requires_balcony": true,
+      "sort_order": 70,
+      "easier_code": "G-06",
+      "depends_on": ["G-06"],
+      "action_text": "在阳台上走一走，找出上午能晒到太阳、又不会被风直吹的那一块地方。",
+      "criteria_text": "选定一个位置，并说出为什么选它，比如晒得到太阳、风不大。",
+      "materials": [],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "大多数开花的花喜欢上午的太阳，怕中午的烈日和冷风。选好了就把花盆搬过去。"
+        }
+      ]
+    },
+    {
+      "code": "G-08",
+      "title": "记录一片新叶：给它拍张照",
+      "skill_point": "record_new_leaf",
+      "difficulty": 2,
+      "min_minutes": 3,
+      "requires_balcony": false,
+      "sort_order": 80,
+      "easier_code": null,
+      "depends_on": [],
+      "action_text": "找到一片刚长出来的新叶，用手机对准它拍一张清楚的照片。",
+      "criteria_text": "照片里能看清新叶，也能看出来它是哪一盆花。",
+      "materials": ["手机"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "新叶能告诉您植物长得好不好。拍下来，过些日子再对比着看。"
+        }
+      ]
+    },
+    {
+      "code": "G-09",
+      "title": "给新叶量一量长度",
+      "skill_point": "record_new_leaf",
+      "difficulty": 3,
+      "min_minutes": 4,
+      "requires_balcony": false,
+      "sort_order": 90,
+      "easier_code": "G-08",
+      "depends_on": ["G-08"],
+      "action_text": "用手指比一比新叶有多长，再用尺子量一下，把数字记下来。",
+      "criteria_text": "记下了新叶的长度是几厘米，也知道是哪一天量的。",
+      "materials": ["尺子", "手机备忘录或小本子"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "记下长度，过一两周再量一次，就知道它有没有长大。记在手机备忘录里不容易丢。"
+        }
+      ]
+    },
+    {
+      "code": "G-10",
+      "title": "分辨黄叶：是老了还是病了",
+      "skill_point": "judge_yellow_leaf",
+      "difficulty": 3,
+      "min_minutes": 4,
+      "requires_balcony": false,
+      "sort_order": 100,
+      "easier_code": "G-02",
+      "depends_on": ["G-02"],
+      "action_text": "找一片发黄的叶子，看看它是长在下面的老叶，还是长在上面的新叶。",
+      "criteria_text": "能说出这片黄叶是老叶，并知道老叶自然发黄是正常的。",
+      "materials": [],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "最下面的老叶发黄是正常的新陈代谢，不用着急。上面的新叶发黄，才要多留意浇水和光照。"
+        }
+      ]
+    },
+    {
+      "code": "G-11",
+      "title": "看一看盆土表面有没有板结",
+      "skill_point": "judge_watering",
+      "difficulty": 2,
+      "min_minutes": 3,
+      "requires_balcony": false,
+      "sort_order": 110,
+      "easier_code": null,
+      "depends_on": [],
+      "action_text": "用手指或一根干净的筷子轻轻戳一下盆土表面，感觉它是松软的还是硬得像石头。",
+      "criteria_text": "能说出盆土表面是松的，还是硬的。",
+      "materials": ["一根干净的筷子"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "盆土表面硬了，水浇下去会顺着缝流走，根其实没喝到。这一步只看看，先不用动手松土。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "戳的时候轻一点，别戳进里面，只试表面那一层，试两三个地方就更准。"
+        }
+      ]
+    },
+    {
+      "code": "G-12",
+      "title": "用筷子给盆土松松土",
+      "skill_point": "judge_watering",
+      "difficulty": 2,
+      "min_minutes": 4,
+      "requires_balcony": false,
+      "sort_order": 115,
+      "easier_code": "G-11",
+      "depends_on": ["G-11"],
+      "action_text": "拿一根干净的筷子，沿着花盆的边轻轻扎几下，把表层的土弄松。只弄盆边，不碰中间。",
+      "criteria_text": "盆边的土松了，筷子没有伤到里面的根。",
+      "materials": ["一根干净的筷子"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "根也要透气。沿着盆边松一松就够了，中间是根最集中的地方，不用扎。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "扎下去大约两个指节深，轻轻往上抬一下再拿出来，比来回搅动更安全。"
+        }
+      ]
+    },
+    {
+      "code": "G-13",
+      "title": "给花盆泡一次水",
+      "skill_point": "water_thoroughly",
+      "difficulty": 3,
+      "min_minutes": 5,
+      "requires_balcony": false,
+      "sort_order": 120,
+      "easier_code": "G-12",
+      "depends_on": ["G-12"],
+      "action_text": "找一个比花盆大的盆，倒上常温水，把花盆放进去，水面到花盆一半高，泡上十分钟再拿出来。",
+      "criteria_text": "盆土表面也湿了，知道泡水比直接浇更透彻。",
+      "materials": ["一个比花盆大的盆", "常温水"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "土太干的时候，水一浇就从边上流走了。泡一泡，土才能慢慢把水吸进去。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "泡完把花盆拿出来放在通风的地方，托盘里的水倒掉，别让根一直泡着。"
+        }
+      ]
+    },
+    {
+      "code": "G-14",
+      "title": "找出家里最亮的那扇窗",
+      "skill_point": "rotate_light",
+      "difficulty": 2,
+      "min_minutes": 3,
+      "requires_balcony": false,
+      "sort_order": 140,
+      "easier_code": null,
+      "depends_on": [],
+      "action_text": "在屋里走一圈，看看上午哪扇窗最亮，站到窗边朝外看一看。",
+      "criteria_text": "能指出家里最亮的是哪扇窗，并说出为什么。",
+      "materials": [],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "大多数开花的花喜欢亮的地方。先找到最亮的那扇窗，再决定把花搬到哪儿。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "上午的亮光最温和。朝西的窗中午太阳最烈，反而容易烤坏叶子。"
+        }
+      ]
+    },
+    {
+      "code": "G-15",
+      "title": "把花盆搬到窗边的亮处",
+      "skill_point": "rotate_light",
+      "difficulty": 2,
+      "min_minutes": 3,
+      "requires_balcony": false,
+      "sort_order": 145,
+      "easier_code": "G-14",
+      "depends_on": ["G-14"],
+      "action_text": "双手把花盆端起来，放到那扇亮窗旁边，离窗大约一臂远。",
+      "criteria_text": "花盆搬到了窗边，前面没有东西挡着光。",
+      "materials": [],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "离窗一臂远，光够用，又不会被太阳直直地烤着。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "搬的时候一手托着盆底，一手扶着盆身，慢慢走，别让土洒出来。"
+        }
+      ]
+    },
+    {
+      "code": "G-16",
+      "title": "给怕晒的花拉一层纱帘",
+      "skill_point": "rotate_light",
+      "difficulty": 3,
+      "min_minutes": 4,
+      "requires_balcony": false,
+      "sort_order": 150,
+      "easier_code": "G-14",
+      "depends_on": ["G-15"],
+      "action_text": "看看哪盆花的叶子被晒得发暗或者卷边，在那扇窗前拉上一层纱帘，或者挂一块薄布。",
+      "criteria_text": "能说出哪盆花怕晒，并给那个位置拉上了纱帘。",
+      "materials": ["纱帘或一块薄布"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "有些花怕中午的毒太阳。纱帘一挡，光变柔和，叶子就不容易被晒伤。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "没有纱帘也不要紧，一张白纸或一块浅色的薄布挡在阳光下，一样有用。"
+        }
+      ]
+    },
+    {
+      "code": "G-17",
+      "title": "每隔几天把花盆转一转",
+      "skill_point": "rotate_light",
+      "difficulty": 3,
+      "min_minutes": 4,
+      "requires_balcony": false,
+      "sort_order": 155,
+      "easier_code": "G-15",
+      "depends_on": ["G-16"],
+      "action_text": "把花盆转半圈，让原来背阴的那一边朝着窗户，并在手机或小本子上记下今天转过了。",
+      "criteria_text": "花盆转好了，也记下了日期，知道过几天还要再转一次。",
+      "materials": ["手机日历或小本子"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "花总是朝着光长，不转就会长歪。隔三四天转半圈，整盆花就会长得匀称。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "在花盆上贴一小条胶带当记号，每次让记号转到另一个方向，就不容易忘。"
+        }
+      ]
+    },
+    {
+      "code": "G-18",
+      "title": "数一数这盆花有几片黄叶",
+      "skill_point": "judge_yellow_leaf",
+      "difficulty": 2,
+      "min_minutes": 3,
+      "requires_balcony": false,
+      "sort_order": 180,
+      "easier_code": null,
+      "depends_on": [],
+      "action_text": "把整盆花看一遍，数一数有几片发黄的叶子，再看看它们是长在下面还是上面。",
+      "criteria_text": "能说出有几片黄叶，长在下面还是上面。",
+      "materials": [],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "下面几片老叶发黄是正常的，上面的新叶发黄才要多留意。先数清楚，再判断。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "先不用摘下来，数一数、记在手机上，过两天再看看有没有变多。"
+        }
+      ]
+    },
+    {
+      "code": "G-19",
+      "title": "分清黄叶是旱的还是涝的",
+      "skill_point": "judge_yellow_leaf",
+      "difficulty": 2,
+      "min_minutes": 3,
+      "requires_balcony": false,
+      "sort_order": 185,
+      "easier_code": "G-18",
+      "depends_on": ["G-18"],
+      "action_text": "摸一摸黄叶是干得发脆还是软塌塌的，再摸一摸盆土是干的还是湿的，把两样合起来想一想。",
+      "criteria_text": "能说出黄叶是干还是软的，也能说出盆土是干还是湿。",
+      "materials": [],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "叶子发脆、土也干，多半是缺水。叶子发软、土还湿，可能是水浇多了。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "拿不准的时候，先只判断不处理，等两天再看看，比急着浇水稳妥。"
+        }
+      ]
+    },
+    {
+      "code": "G-20",
+      "title": "剪掉一片干枯的老叶",
+      "skill_point": "other",
+      "difficulty": 3,
+      "min_minutes": 4,
+      "requires_balcony": false,
+      "sort_order": 190,
+      "easier_code": "G-18",
+      "depends_on": ["G-19"],
+      "action_text": "用干净的剪刀，在最下面那片已经干枯的老叶叶柄根部，稳稳地剪下来。",
+      "criteria_text": "剪口平整，剪下的是底部的干枯老叶，剪刀是干净的。",
+      "materials": ["一把干净的剪刀"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "干枯的老叶不会再变绿，剪掉能让植物把力用在新的叶子上。剪的时候避开别的茎叶。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "剪刀先用布擦干净，或者用酒精棉片擦一下，免得伤口感染。"
+        }
+      ]
+    },
+    {
+      "code": "G-21",
+      "title": "给整盆花拍一张全身照",
+      "skill_point": "record_new_leaf",
+      "difficulty": 2,
+      "min_minutes": 4,
+      "requires_balcony": false,
+      "sort_order": 210,
+      "easier_code": null,
+      "depends_on": [],
+      "action_text": "把花盆端到光线好的地方，背后放一张白纸或者一面干净的墙，用手机拍一张能看清整株的照片。",
+      "criteria_text": "照片里整株花看得清，也认得出是哪一盆。",
+      "materials": ["手机", "一张白纸（可选）"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "拍一张全身照存下来，过些日子再看，就知道它长了多少。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "手机拿稳，屏幕对准花盆，点一下屏幕上的花再按快门，照片就不容易糊。"
+        }
+      ]
+    },
+    {
+      "code": "G-22",
+      "title": "量一量整株有多高",
+      "skill_point": "record_new_leaf",
+      "difficulty": 3,
+      "min_minutes": 4,
+      "requires_balcony": false,
+      "sort_order": 215,
+      "easier_code": "G-21",
+      "depends_on": ["G-21"],
+      "action_text": "用尺子从盆土表面量到最高那片叶子，把厘米数记在手机备忘录或者小本子上。",
+      "criteria_text": "记下了整株的高度是几厘米，也记下了是哪一天量的。",
+      "materials": ["尺子", "手机备忘录或小本子"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "把这次记下来，以后每个星期量一次，就能看到它在长。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "尺子不好立的时候，让尺子贴着花盆边，眼睛和尺子齐平再看数字，读得更准。"
+        }
+      ]
+    },
+    {
+      "code": "G-23",
+      "title": "把两张照片放在一起对比",
+      "skill_point": "record_new_leaf",
+      "difficulty": 3,
+      "min_minutes": 4,
+      "requires_balcony": false,
+      "sort_order": 220,
+      "easier_code": "G-21",
+      "depends_on": ["G-22"],
+      "action_text": "在手机相册里找出上次拍的照片，和今天新拍的并排放在一起，比一比叶子有没有变大。",
+      "criteria_text": "能说出这次比上次长大了，还是没有什么变化。",
+      "materials": ["手机"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "看照片比靠记性准。新叶变大、颜色更绿，说明这段日子的照护对路。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "看不出大小的时候，可以比一比叶子和花盆谁占的地方更大，也能看出变化。"
+        }
+      ]
+    },
+    {
+      "code": "G-24",
+      "title": "做一个养花小记录",
+      "skill_point": "record_new_leaf",
+      "difficulty": 3,
+      "min_minutes": 5,
+      "requires_balcony": false,
+      "sort_order": 225,
+      "easier_code": "G-21",
+      "depends_on": ["G-23"],
+      "action_text": "找一个小本子，画上几列：日期、浇了没有、新叶、黄叶，把最近几天的事记上一行。",
+      "criteria_text": "本子上写下了至少三天的记录，每一列都看得懂。",
+      "materials": ["一个小本子", "一支笔"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "写下来就不用靠记性。翻一翻就知道上次浇水是哪天，也能看出花的变化。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "只写日期和做了什么事也行，比如某月某日浇了水，一样有用。"
+        }
+      ]
+    },
+    {
+      "code": "G-25",
+      "title": "把养花的工具归到一起",
+      "skill_point": "other",
+      "difficulty": 2,
+      "min_minutes": 3,
+      "requires_balcony": false,
+      "sort_order": 250,
+      "easier_code": null,
+      "depends_on": [],
+      "action_text": "在家里找一找有没有水壶、剪刀、小铲子，把它们放在同一个地方，比如阳台的架子上。",
+      "criteria_text": "工具集中放在一处，用的时候找得到。",
+      "materials": [],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "工具放在一处，做事的时候不用来回找，坐在椅子上也能顺手拿到。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "找个带提手的篮子装着更好，端到花旁边，用完再一起收回来。"
+        }
+      ]
+    },
+    {
+      "code": "G-26",
+      "title": "给花盆底下垫一个接水盘",
+      "skill_point": "other",
+      "difficulty": 2,
+      "min_minutes": 3,
+      "requires_balcony": false,
+      "sort_order": 255,
+      "easier_code": "G-25",
+      "depends_on": ["G-25"],
+      "action_text": "把一个接水盘放在花盆底下，再把花盆稳稳地放在盘子上。",
+      "criteria_text": "花盆放在了接水盘上，浇水后水不会流到桌面或者地上。",
+      "materials": ["一个接水盘"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "浇透水会从盆底流出来，有盘子接着，桌子就干净，地上也不会滑。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "没有现成的盘子，用一个浅碗或者塑料盒盖也行，边沿不高过盆底就可以。"
+        }
+      ]
+    },
+    {
+      "code": "G-27",
+      "title": "定一个固定的浇水日子",
+      "skill_point": "judge_watering",
+      "difficulty": 2,
+      "min_minutes": 3,
+      "requires_balcony": false,
+      "sort_order": 260,
+      "easier_code": "G-25",
+      "depends_on": ["G-26"],
+      "action_text": "在手机日历上或者小本子上，把每周浇水的那一天做个记号。",
+      "criteria_text": "定好了浇水的日子，并记了下来。",
+      "materials": ["手机日历或小本子"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "定好日子，心里就有数。真到那天还要先摸一摸土，土湿着就再等一天。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "可以定在每周固定的一天，比如星期天早上，容易记住也不容易忘。"
+        }
+      ]
+    },
+    {
+      "code": "G-28",
+      "title": "给花盆写一张名字牌",
+      "skill_point": "identify_plant",
+      "difficulty": 3,
+      "min_minutes": 4,
+      "requires_balcony": false,
+      "sort_order": 265,
+      "easier_code": "G-25",
+      "depends_on": ["G-27"],
+      "action_text": "剪一张小纸片，写上这盆花的名字和上次浇水的日期，插在盆边的土里。",
+      "criteria_text": "牌子上写清楚了花的名字和日期，也插在了盆里。",
+      "materials": ["小纸片", "一支笔"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "有了名字牌，家里人也能帮着照看，谁浇过水就在上面划个勾。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "纸片外面贴一层透明胶，就不容易被水打湿，字也不会糊。"
+        }
+      ]
+    },
+    {
+      "code": "G-29",
+      "title": "看看叶子背面有没有小虫",
+      "skill_point": "other",
+      "difficulty": 3,
+      "min_minutes": 4,
+      "requires_balcony": false,
+      "sort_order": 270,
+      "easier_code": "G-25",
+      "depends_on": ["G-28"],
+      "action_text": "轻轻翻过两三片叶子，看看背面有没有小白点、小虫子或者细细的蛛网。",
+      "criteria_text": "能说出叶背有没有看到小虫，看到的虫子是什么样的。",
+      "materials": ["放大镜（可选）"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "小虫常常躲在叶子背面。翻的时候托住叶子，别把新叶折断了。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "看到小白点先别急着喷药，用手机拍下来，问一位懂花的人该怎么办。"
+        }
+      ]
+    },
+    {
+      "code": "G-30",
+      "title": "用湿布擦一擦叶子上的灰",
+      "skill_point": "rotate_light",
+      "difficulty": 3,
+      "min_minutes": 4,
+      "requires_balcony": false,
+      "sort_order": 275,
+      "easier_code": "G-25",
+      "depends_on": ["G-29"],
+      "action_text": "拿一块干净的软布蘸一点清水，托住叶子，把两片大叶子的正反面轻轻擦一遍。",
+      "criteria_text": "擦过的叶子干净了，没有折断，也没有留下水痕。",
+      "materials": ["一块软布", "一小碗清水"],
+      "variants": [
+        {
+          "variant_no": 1,
+          "is_primary": true,
+          "explanation_text": "叶子上积了灰，光就照不进去。擦干净，叶子才有力气长。"
+        },
+        {
+          "variant_no": 2,
+          "is_primary": false,
+          "explanation_text": "一只手托在叶子背面，另一只手轻轻往前推，用力要轻；带绒毛的叶子先别擦。"
+        }
+      ]
+    }
+  ]
+}
