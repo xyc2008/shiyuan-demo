@@ -1,0 +1,32 @@
+#!/bin/sh
+# 本地防误推钩子：拦住直接向 main 推送，以及向 develop 删分支/强推。
+# 启用方式（每个 clone 跑一次）：git config core.hooksPath tools/hooks
+# 确需直接推 main（例如发布）时：SHIYUAN_ALLOW_MAIN_PUSH=1 git push origin main
+
+remote="$1"
+url="$2"
+zero="0000000000000000000000000000000000000000"
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    case "$remote_ref" in
+        refs/heads/main)
+            if [ "$SHIYUAN_ALLOW_MAIN_PUSH" != "1" ]; then
+                echo "[pre-push] 拒绝直接推送 $remote_ref：main 只从 develop 合并，日常改动请走 feature/fix/chore 分支的 PR。" >&2
+                echo "[pre-push] 确实是发布节点要用 git checkout main && git merge --ff-only develop 时，加前缀：SHIYUAN_ALLOW_MAIN_PUSH=1 git push origin main" >&2
+                exit 1
+            fi
+            ;;
+        refs/heads/develop)
+            if [ "$local_sha" = "$zero" ]; then
+                echo "[pre-push] 拒绝删除远端 develop 分支。" >&2
+                exit 1
+            fi
+            if [ "$remote_sha" != "$zero" ] && ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+                echo "[pre-push] 拒绝向 develop 强推（会丢掉别人的提交）。请 git pull --rebase 后再推。" >&2
+                exit 1
+            fi
+            ;;
+    esac
+done
+
+exit 0
