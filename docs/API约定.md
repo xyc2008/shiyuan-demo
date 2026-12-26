@@ -1,4 +1,4 @@
-# 拾愿 Demo · API 约定（v2）
+# 拾愿 Demo · API 约定（v2.1）
 
 基址：`http://127.0.0.1:8011`，全部 JSON。错误统一为：
 
@@ -23,7 +23,7 @@ wish:   NEEDS_CLARIFICATION -> STRUCTURED -> PLANNED
 plan:   ACTIVE -> COMPLETED
 plan_item: LOCKED -> AVAILABLE -> IN_PROGRESS -> COMPLETED
 attempt: IN_PROGRESS -> COMPLETED | ABANDONED
-adjustment: PENDING -> ACCEPT | DECLINE | DISMISS
+adjustment: PENDING -> ACCEPT | DECLINE | DISMISS   （撤销是另一回事：不改 decision，只写 reverted_at）
 ```
 
 ## 接口列表
@@ -64,6 +64,7 @@ adjustment: PENDING -> ACCEPT | DECLINE | DISMISS
 | GET | `/api/v1/plans` | → `200 {items:[{plan_id, wish_id, status, total_items, completed_items, current_plan_item_id, current_task_title, created_at, completed_at}]}`，按 `created_at` 倒序，只列本人计划（断点续做用）。 |
 | POST | `/api/v1/plans` | body `{wish_id, start_task_id}` → `201 {plan_id, wish_id, status, start_task_id, total_items, current_plan_item_id}`。同一 wish 重复调用返回旧计划（幂等）。起点校验：`404 TASK_NOT_FOUND` / `422 TASK_NOT_APPROVED`（未审核）/ `422 TASK_NOT_START`（有前置任务）/ `422 TASK_NOT_IN_WISH`（兴趣对不上；`FALLBACK_REQUIRED` 的愿望允许起它的 3 个回退候选）；未 STRUCTURED `409 CLARIFICATION_REQUIRED`。 |
 | GET | `/api/v1/plans/{plan_id}/current-task` | → `200 {plan_id, plan_item_id, position, item_status, total_items, completed_items, task}`；全部完成 `409 PLAN_COMPLETED`。 |
+| POST | `/api/v1/plans/{plan_id}/current-task/next-variant` | → `200 {changed, current_task}`。不换任务，只把当前任务卡换到下一种讲法（`variant_cursor` 前进，`variant_no` 递增）；`current_task` 与 `GET current-task` 同结构。已是最后一种讲法 `changed=false`，`current_task` 原样。进行中的尝试不受影响（`POST /api/v1/attempts` 仍复用同一个 `attempt_id`）。错误：无当前任务 / 计划已完成 `409 PLAN_COMPLETED`；当前任务已完成 `409 TASK_ALREADY_COMPLETED`；跨用户 / 不存在 `404 PLAN_NOT_FOUND`。 |
 
 `task`（任务卡）：`{task_id, code, title, skill_point, action_text, criteria_text, materials[], difficulty, min_minutes, variant_no, explanation_text, example_image_url, audio_url}`。首版暂无示例图与讲解音频素材，`example_image_url`、`audio_url` 当前为 `null`（有素材时与作品图同走 `/api/v1/assets/{id}/file`）；`variant_no > 1` 表示换了一种讲法。
 
@@ -84,12 +85,27 @@ adjustment: PENDING -> ACCEPT | DECLINE | DISMISS
 | --- | --- | --- |
 | POST | `/api/v1/difficulty-decisions/{adjustment_id}` | body `{decision:"ACCEPT"|"DECLINE"|"DISMISS"}` → `200 {adjustment_id, decision, applied, current_task}`。仅 PENDING 时生效；重复调用幂等返回原决定。 |
 
-`suggestion`：`{adjustment_id, trigger_type, score, from_task_id, from_task_title, from_difficulty, to_task_id, to_task_title, to_difficulty, variant_after, message}`。
+`suggestion`：`{adjustment_id, trigger_type, score, from_task_id, from_task_title, from_difficulty, from_action_text, from_explanation_text, to_task_id, to_task_title, to_difficulty, to_action_text, variant_after, variant_explanation_after, message}`。
 
 - 规则（默认阈值 `score >= 2` 才出建议，触发优先级 `SELF_TOO_HARD > INCOMPLETE_STREAK > HELP_THRESHOLD`）：自评 `TOO_HARD` 得 2 分；同一任务连续 2 次放弃得 2 分；每次 `used_help=true` 记 1 分（按任务累计，封顶 2 分），同一任务累计求助 2 次得 2 分触发 `HELP_THRESHOLD`，单次求助 1 分不出建议。v2 起分值/阈值可用环境变量覆盖：`DIFFICULTY_THRESHOLD_SCORE`、`DIFFICULTY_SELF_TOO_HARD_SCORE`、`DIFFICULTY_INCOMPLETE_STREAK_SCORE`、`DIFFICULTY_HELP_SCORE`、`DIFFICULTY_INCOMPLETE_STREAK_TRIGGER`、`DIFFICULTY_HELP_TRIGGER`（默认 2/2/2/1/2/2，见 `backend/.env.example`）。
 - `message` 给用户看，客户端据此渲染「换成更简单的《…》」「换一种讲法」「先歇一歇」。
+- 载荷口径（v2.1）：`from_*` 是用户现在看到的这一步（`from_action_text` 当前任务的动作，`from_explanation_text` 当前讲法的讲解）；`to_*` / `variant_explanation_after` 是接受后要看的（换任务分支给 `to_task_title` / `to_difficulty` / `to_action_text`；纯换讲法分支给 `variant_explanation_after`；先歇一歇三者皆 `null`）。Android 降级确认卡按此并列「现在这一步」与「改小后这一步」。
 - `ACCEPT`：有 `to_task_id` 则换任务；否则有 `variant_after` 则换讲法（`variant_cursor = variant_after`，展示 `variant_no = variant_after + 1`）；否则 `applied=false`。换任务或换讲法都会把该计划项进行中的旧尝试置 `ABANDONED`、计划项回到 `AVAILABLE`，客户端需重新 `POST /api/v1/attempts` 开新一次（`attempt_no` 递增）；旧 `attempt_id` 再调 `complete` 返回 `409 ATTEMPT_STALE`（换了任务）或 `409 ATTEMPT_NOT_ACTIVE`（只换讲法）。`DECLINE / DISMISS` 不改动任务，也不动尝试。
 - 建议只算建议，用户不接受就不改任务（D4）。
+
+### 难度日志与撤销
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/v1/difficulty-adjustments` | 查询参数 `plan_id?` → `200 {items:[Adjustment], total}`，只列本人的调整记录，按 `created_at desc, id desc`。不带 `plan_id` 列全部；不是本人的或不存在 `plan_id` 返回空列表（不报 404）。 |
+| POST | `/api/v1/difficulty-adjustments/{adjustment_id}/undo` | 撤销一条已采纳的难度调整 → `200 {adjustment_id, reverted_at, current_task}`（`current_task` 为 `TaskCard` 或 `null`）。 |
+
+`Adjustment`：`{adjustment_id, plan_id, plan_item_id, trigger_type, score, from_task_id, from_task_title, from_difficulty, to_task_id, to_task_title, to_difficulty, variant_before, variant_after, decision, can_undo, undo_block_reason, created_at, decided_at, reverted_at}`（时间均为 UTC、`Z` 结尾）。
+
+- 只写 `reverted_at`，不改 `decision`（`decision` 是用户当时的选择，撤销是另一件事）。
+- 可撤销条件（全部满足时 `can_undo=true`、`undo_block_reason=null`）：该条已是 `ACCEPT`、尚未撤销过、计划项未 `COMPLETED`，且当前状态仍是这条调整的结果（换上任务时 `current_task_id == to_task_id`；纯换讲法时 `variant_cursor == variant_after`）。否则 `can_undo=false`，`undo_block_reason` 给中文原因（「这条建议还没有处理，不用撤销」「这条建议当时没有采纳，不用撤销」「这条调整已经撤销过了」「这个任务已经完成了，不能再改回去」「后面的操作已经把任务换过了，这条调整不能单独撤销」「后面的操作已经换过讲法了，这条调整不能单独撤销」「这条建议当时没有改动任务」）。
+- 撤销效果：换任务的 `current_task_id` 回到 `from_task_id`；`variant_cursor` 一律回到 `variant_before`（`null` 按 0）。同时关闭该计划项进行中的尝试（置 `ABANDONED`、计划项回到 `AVAILABLE`），之后 `POST /api/v1/attempts` 重开一次（`attempt_no` 递增），旧 `attempt_id` 再 `complete` 返回 `409 ATTEMPT_STALE`（任务不同）或 `409 ATTEMPT_NOT_ACTIVE`（同一任务）。难度计数保持清零，不反填调整前的分值。
+- 错误：不存在 / 别人的 `404 ADJUSTMENT_NOT_FOUND`（「没有找到这条建议」）；不满足可撤销条件 `409 ADJUSTMENT_NOT_REVERTIBLE`（`message` 为上列中文原因）。
 
 ### 素材（照片）
 
