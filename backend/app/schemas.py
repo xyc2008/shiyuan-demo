@@ -243,3 +243,117 @@ class WorkUpdateRequest(BaseModel):
 
 class WorksResponse(BaseModel):
     items: list[WorkOut]
+
+
+class TranscriptionResponse(BaseModel):
+    text: str
+    provider: str
+    model: str
+
+
+def _strip_text(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.strip()
+    return value
+
+
+class AdminVariantInput(BaseModel):
+    variant_no: int = Field(ge=1)
+    is_primary: bool = False
+    explanation_text: str = Field(min_length=1, max_length=2000)
+
+
+class AdminTaskCreate(BaseModel):
+    code: str = Field(min_length=1, max_length=32)
+    title: str = Field(min_length=1, max_length=80)
+    interest: str = Field(min_length=1, max_length=32)
+    skill_point: str = Field(min_length=1, max_length=32)
+    action_text: str = Field(min_length=1, max_length=500)
+    criteria_text: str = Field(min_length=1, max_length=2000)
+    materials: list[str] = Field(default_factory=list)
+    difficulty: int = Field(ge=1, le=5)
+    min_minutes: int = Field(ge=1, le=60)
+    requires_balcony: bool = False
+    sort_order: int = 0
+    easier_task_id: str | None = None
+    variants: list[AdminVariantInput] = Field(default_factory=list)
+
+    @field_validator("code", "title", "action_text", "criteria_text", mode="before")
+    @classmethod
+    def _trim(cls, value: Any) -> Any:
+        return _strip_text(value)
+
+
+class AdminTaskUpdate(BaseModel):
+    code: str | None = Field(default=None, min_length=1, max_length=32)
+    title: str | None = Field(default=None, min_length=1, max_length=80)
+    interest: str | None = Field(default=None, min_length=1, max_length=32)
+    skill_point: str | None = Field(default=None, min_length=1, max_length=32)
+    action_text: str | None = Field(default=None, min_length=1, max_length=500)
+    criteria_text: str | None = Field(default=None, min_length=1, max_length=2000)
+    materials: list[str] | None = None
+    difficulty: int | None = Field(default=None, ge=1, le=5)
+    min_minutes: int | None = Field(default=None, ge=1, le=60)
+    requires_balcony: bool | None = None
+    sort_order: int | None = None
+    easier_task_id: str | None = None
+    variants: list[AdminVariantInput] | None = None
+
+    @field_validator("code", "title", "action_text", "criteria_text", mode="before")
+    @classmethod
+    def _trim(cls, value: Any) -> Any:
+        return _strip_text(value)
+
+
+class AdminTaskOut(BaseModel):
+    id: str
+    code: str
+    title: str
+    interest: str
+    skill_point: str
+    action_text: str
+    criteria_text: str
+    materials: list[str]
+    difficulty: int
+    min_minutes: int
+    requires_balcony: bool
+    sort_order: int
+    status: str
+    content_version: int
+    easier_task_id: str | None
+    review_note: str | None
+    submitted_at: UtcDatetime | None
+    reviewed_at: UtcDatetime | None
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+    variant_count: int
+
+
+class AdminTaskListResponse(BaseModel):
+    items: list[AdminTaskOut]
+    total: int
+
+
+class AdminReviewRequest(BaseModel):
+    decision: Literal["APPROVE", "REJECT"]
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ContentRequestOut(BaseModel):
+    id: str
+    wish_id: str
+    goal_snapshot: str | None
+    interest: str | None
+    reason: str
+    status: str
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+
+
+class ContentRequestListResponse(BaseModel):
+    items: list[ContentRequestOut]
+    total: int
+
+
+class ContentRequestUpdateRequest(BaseModel):
+    status: Literal["OPEN", "IN_REVIEW", "PLANNED", "CLOSED"]

@@ -23,7 +23,28 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = "deepseek-chat"
     llm_timeout_seconds: float = 20.0
+    llm_max_retries: int = 1
     prompt_version: str = "wish-parse-v1"
+
+    asr_enabled: bool = False
+    asr_provider: str = "disabled"
+    asr_base_url: str = ""
+    asr_api_key: str = ""
+    asr_model: str = ""
+    asr_language: str = "zh"
+    asr_timeout_seconds: float = 30.0
+    asr_max_retries: int = 1
+    asr_max_bytes: int = 2 * 1024 * 1024
+    asr_max_seconds: int = 60
+
+    admin_token: str = ""
+
+    difficulty_threshold_score: int = 2
+    difficulty_self_too_hard_score: int = 2
+    difficulty_incomplete_streak_score: int = 2
+    difficulty_help_score: int = 1
+    difficulty_incomplete_streak_trigger: int = 2
+    difficulty_help_trigger: int = 2
 
     upload_dir: Path = BASE_DIR / "uploads"
     max_upload_bytes: int = 5 * 1024 * 1024

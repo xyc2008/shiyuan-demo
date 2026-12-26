@@ -19,6 +19,10 @@ os.environ["LLM_ENABLED"] = "false"
 os.environ["LLM_API_KEY"] = ""
 os.environ["SECRET_KEY"] = "test-secret"
 os.environ["UPLOAD_DIR"] = (_TMP_DIR / "uploads").as_posix()
+os.environ["ASR_ENABLED"] = "false"
+os.environ["ASR_PROVIDER"] = "disabled"
+os.environ["ASR_API_KEY"] = ""
+os.environ["ADMIN_TOKEN"] = "test-admin-token"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -39,6 +43,15 @@ def _database():
     yield
     engine.dispose()
     shutil.rmtree(_TMP_DIR, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _clear_llm_cache():
+    from app.services import llm as llm_module
+
+    llm_module.clear_llm_cache()
+    yield
+    llm_module.clear_llm_cache()
 
 
 @pytest.fixture()
