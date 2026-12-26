@@ -5,14 +5,8 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..config import get_settings
 from ..models import DifficultyAdjustment, PlanItem, Task, TaskAttempt, TaskVariant
-
-THRESHOLD_SCORE = 2
-SCORE_SELF_TOO_HARD = 2
-SCORE_INCOMPLETE_STREAK = 2
-SCORE_HELP = 1
-INCOMPLETE_STREAK_TRIGGER = 2
-HELP_COUNT_TRIGGER = 2
 
 TRIGGER_PRIORITY = ("SELF_TOO_HARD", "INCOMPLETE_STREAK", "HELP_THRESHOLD")
 
@@ -26,12 +20,16 @@ class Suggestion:
 def score_attempt(
     *, consecutive_incomplete_count: int = 0, help_count: int = 0, self_rating: str | None = None
 ) -> tuple[int, dict[str, int]]:
+    settings = get_settings()
     parts = {
-        "SELF_TOO_HARD": SCORE_SELF_TOO_HARD if self_rating == "TOO_HARD" else 0,
+        "SELF_TOO_HARD": settings.difficulty_self_too_hard_score if self_rating == "TOO_HARD" else 0,
         "INCOMPLETE_STREAK": (
-            SCORE_INCOMPLETE_STREAK if consecutive_incomplete_count >= INCOMPLETE_STREAK_TRIGGER else 0
+            settings.difficulty_incomplete_streak_score
+            if consecutive_incomplete_count >= settings.difficulty_incomplete_streak_trigger
+            else 0
         ),
-        "HELP_THRESHOLD": SCORE_HELP * min(max(help_count, 0), HELP_COUNT_TRIGGER),
+        "HELP_THRESHOLD": settings.difficulty_help_score
+        * min(max(help_count, 0), settings.difficulty_help_trigger),
     }
     return sum(parts.values()), parts
 
@@ -44,7 +42,7 @@ def evaluate(
         help_count=help_count,
         self_rating=self_rating,
     )
-    if score < THRESHOLD_SCORE:
+    if score < get_settings().difficulty_threshold_score:
         return None
     for trigger in TRIGGER_PRIORITY:
         if parts[trigger] > 0:
@@ -94,7 +92,7 @@ def create_adjustment(
             "consecutive_incomplete_count": item.consecutive_incomplete_count,
             "help_count": item.help_count,
             "self_rating": attempt.self_rating,
-            "threshold": THRESHOLD_SCORE,
+            "threshold": get_settings().difficulty_threshold_score,
             "trigger_type": suggestion.trigger_type,
             "score": suggestion.score,
         },

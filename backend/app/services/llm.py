@@ -22,6 +22,13 @@ SYSTEM_PROMPT = """你是「拾愿」App 的愿望解析助手，服务对象是
 没提到的字段一律填 null，不要猜测。"""
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+_RETRY_STATUSES = (429, 500, 502, 503, 504)
+_CACHE_LIMIT = 256
+_cache: dict[tuple[str, str, str], "LlmWishOut"] = {}
+
+
+def clear_llm_cache() -> None:
+    _cache.clear()
 
 
 class LlmParseError(Exception):
@@ -67,6 +74,10 @@ def parse_with_llm(text: str, *, transport: httpx.BaseTransport | None = None) -
     if not settings.llm_api_key:
         raise LlmParseError("LLM_NOT_CONFIGURED")
 
+    cache_key = (settings.prompt_version, settings.llm_model, text)
+    if transport is None and cache_key in _cache:
+        return _cache[cache_key]
+
     payload: dict[str, Any] = {
         "model": settings.llm_model,
         "temperature": 0,
@@ -78,15 +89,25 @@ def parse_with_llm(text: str, *, transport: httpx.BaseTransport | None = None) -
     }
     headers = {"Authorization": f"Bearer {settings.llm_api_key}"}
     url = settings.llm_base_url.rstrip("/") + "/chat/completions"
+    retries = max(0, settings.llm_max_retries)
 
-    try:
-        with httpx.Client(timeout=settings.llm_timeout_seconds, transport=transport) as client:
-            response = client.post(url, json=payload, headers=headers)
-    except httpx.HTTPError as exc:
-        raise LlmParseError("LLM_UNREACHABLE") from exc
+    response: httpx.Response | None = None
+    for attempt in range(retries + 1):
+        try:
+            with httpx.Client(timeout=settings.llm_timeout_seconds, transport=transport) as client:
+                response = client.post(url, json=payload, headers=headers)
+        except httpx.HTTPError as exc:
+            if attempt < retries:
+                continue
+            raise LlmParseError("LLM_UNREACHABLE") from exc
 
-    if response.status_code != 200:
-        raise LlmParseError(f"LLM_HTTP_{response.status_code}")
+        if response.status_code != 200:
+            if response.status_code in _RETRY_STATUSES and attempt < retries:
+                continue
+            raise LlmParseError(f"LLM_HTTP_{response.status_code}")
+        break
+    if response is None:
+        raise LlmParseError("LLM_UNREACHABLE")
 
     try:
         content = response.json()["choices"][0]["message"]["content"]
@@ -99,6 +120,12 @@ def parse_with_llm(text: str, *, transport: httpx.BaseTransport | None = None) -
         raise LlmParseError("LLM_BAD_JSON") from exc
 
     try:
-        return LlmWishOut.model_validate(data)
+        out = LlmWishOut.model_validate(data)
     except ValidationError as exc:
         raise LlmParseError("LLM_BAD_SCHEMA") from exc
+
+    if transport is None:
+        if len(_cache) >= _CACHE_LIMIT:
+            _cache.pop(next(iter(_cache)))
+        _cache[cache_key] = out
+    return out

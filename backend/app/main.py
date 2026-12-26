@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import asr, assets, attempts, decisions, health, plans, users, wishes, works
+from .api import admin, asr, assets, attempts, decisions, health, plans, users, wishes, works
 from .config import BASE_DIR, get_settings
 from .db import engine
 from .errors import ApiError
@@ -50,6 +50,7 @@ def create_app() -> FastAPI:
     app.include_router(works.router)
     app.include_router(assets.router)
     app.include_router(asr.router)
+    app.include_router(admin.router)
 
     @app.get("/", include_in_schema=False)
     def index() -> RedirectResponse:
@@ -57,6 +58,9 @@ def create_app() -> FastAPI:
 
     if WEB_DIR.is_dir():
         app.mount("/demo", StaticFiles(directory=Path(WEB_DIR), html=True), name="demo")
+    admin_dir = WEB_DIR / "admin"
+    if admin_dir.is_dir():
+        app.mount("/admin", StaticFiles(directory=Path(admin_dir), html=True), name="admin")
 
     return app
 
