@@ -8,6 +8,7 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -64,6 +65,7 @@ import com.shiyuan.app.ui.common.asScreenTitle
 import com.shiyuan.app.ui.common.asSectionTitle
 import com.shiyuan.app.ui.common.shouldRetryAsr
 import com.shiyuan.app.ui.common.shouldShowScrollHint
+import com.shiyuan.app.ui.common.taskSpeechText
 import com.shiyuan.app.ui.common.voiceFallbackPresets
 import com.shiyuan.app.ui.theme.FontSize
 import com.shiyuan.app.ui.theme.ShiyuanDimens
@@ -75,6 +77,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 
 private const val PREFS_NAME = "shiyuan_prefs"
 private const val KEY_TOKEN = "access_token"
@@ -115,9 +118,13 @@ private data class Suggestion(
     val message: String,
     val fromTaskTitle: String,
     val fromDifficulty: Int,
+    val fromActionText: String,
+    val fromExplanationText: String?,
     val toTaskTitle: String?,
     val toDifficulty: Int?,
+    val toActionText: String?,
     val variantAfter: Int?,
+    val variantExplanationAfter: String?,
 )
 
 private data class WorkItem(
@@ -576,6 +583,20 @@ private class ShiyuanSession(context: Context) {
         loadCurrent(card.planId)
     }
 
+    suspend fun nextExample(card: TaskCard, onNoMore: () -> Unit) {
+        val result = io {
+            authed {
+                ShiyuanApi.post("/api/v1/plans/${card.planId}/current-task/next-variant", JSONObject())
+            }
+        }
+        val current = result.optJSONObject("current_task")
+        if (result.optBoolean("changed") && current != null) {
+            screen = Screen.DoTask(readCard(current, card.planId, card.total), null)
+        } else {
+            onNoMore()
+        }
+    }
+
     suspend fun refreshWorks() {
         val works = io { authed { ShiyuanApi.get("/api/v1/works") } }
         val items = ArrayList<WorkItem>()
@@ -619,10 +640,82 @@ private class ShiyuanSession(context: Context) {
         message = json.text("message"),
         fromTaskTitle = json.text("from_task_title"),
         fromDifficulty = json.optInt("from_difficulty", 0),
+        fromActionText = json.text("from_action_text"),
+        fromExplanationText = json.textOrNull("from_explanation_text"),
         toTaskTitle = json.textOrNull("to_task_title"),
         toDifficulty = if (json.isNull("to_difficulty")) null else json.optInt("to_difficulty"),
+        toActionText = json.textOrNull("to_action_text"),
         variantAfter = if (json.isNull("variant_after")) null else json.optInt("variant_after"),
+        variantExplanationAfter = json.textOrNull("variant_explanation_after"),
     )
+}
+
+// 用系统自带的朗读引擎把任务卡念出来：不联网、不花钱；手机没装中文语音包时提示一句。
+private class Speaker(context: Context) {
+    private val appContext = context.applicationContext
+    private var engine: TextToSpeech? = null
+    private var initialized = false
+    private var initOk = false
+    private var languageChecked = false
+    private var languageOk = false
+    private var failed = false
+    private var pending: String? = null
+
+    init {
+        engine = TextToSpeech(appContext) { status -> onInit(status) }
+    }
+
+    private fun onInit(status: Int) {
+        initialized = true
+        initOk = status == TextToSpeech.SUCCESS
+        if (!initOk) {
+            failed = true
+            pending = null
+            return
+        }
+        pending?.let { text ->
+            pending = null
+            speak(text)
+        }
+    }
+
+    fun speak(text: String) {
+        if (text.isBlank()) return
+        if (failed) {
+            Toast.makeText(appContext, "这台手机暂时不能朗读", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!initialized) {
+            pending = text
+            return
+        }
+        val tts = engine
+        if (!initOk || tts == null) {
+            failed = true
+            Toast.makeText(appContext, "这台手机暂时不能朗读", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!languageChecked) {
+            languageChecked = true
+            val result = tts.setLanguage(Locale.SIMPLIFIED_CHINESE)
+            languageOk = result != TextToSpeech.LANG_MISSING_DATA &&
+                result != TextToSpeech.LANG_NOT_SUPPORTED && result >= 0
+        }
+        if (!languageOk) {
+            failed = true
+            Toast.makeText(appContext, "这台手机暂时不能朗读", Toast.LENGTH_SHORT).show()
+            return
+        }
+        tts.stop()
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "shiyuan-task")
+    }
+
+    fun release() {
+        pending = null
+        engine?.stop()
+        engine?.shutdown()
+        engine = null
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -1221,6 +1314,11 @@ private fun DoTaskScreen(state: Screen.DoTask, session: ShiyuanSession, scope: C
     var note by remember(card.planItemId, card.variantNo) { mutableStateOf("") }
     var picked by remember(card.planItemId, card.variantNo) { mutableStateOf<PickedPhoto?>(null) }
     val context = LocalContext.current
+    val speaker = remember { Speaker(context.applicationContext) }
+    DisposableEffect(speaker) {
+        onDispose { speaker.release() }
+    }
+    var speechPlayed by remember(card.planItemId, card.variantNo) { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             scope.launch {
@@ -1270,6 +1368,21 @@ private fun DoTaskScreen(state: Screen.DoTask, session: ShiyuanSession, scope: C
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+    QuietButton(
+        label = if (speechPlayed) "再听一遍" else "听一遍",
+        enabled = !session.busy,
+    ) {
+        speaker.speak(
+            taskSpeechText(
+                card.title,
+                card.explanationText,
+                card.actionText,
+                card.criteriaText,
+                card.materials,
+            )
+        )
+        speechPlayed = true
+    }
 
     OutlinedTextField(
         value = note,
@@ -1305,6 +1418,13 @@ private fun DoTaskScreen(state: Screen.DoTask, session: ShiyuanSession, scope: C
     QuietButton("有点难", enabled = !session.busy) {
         session.launch(scope) { session.reportTooHard(card) }
     }
+    QuietButton("换个例子", enabled = !session.busy) {
+        session.launch(scope) {
+            session.nextExample(card) {
+                Toast.makeText(context, "暂时只有这一种讲法", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     QuietButton("先不做了", enabled = !session.busy) {
         session.launch(scope) { session.giveUp(card) }
     }
@@ -1320,48 +1440,78 @@ private fun SuggestionDialog(
     session: ShiyuanSession,
     scope: CoroutineScope,
 ) {
+    val toTitle = suggestion.toTaskTitle
+    val hasVariant = suggestion.variantAfter != null
+    val title = when {
+        toTitle != null -> "要不要换个更容易的？"
+        hasVariant -> "要不要换一种讲法？"
+        else -> "先歇一歇，好吗？"
+    }
     AlertDialog(
         onDismissRequest = {
             session.launch(scope) { session.decide(card, suggestion.adjustmentId, "DISMISS") }
         },
         title = {
             Text(
-                "要不要换个更容易的？",
+                title,
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(ShiyuanDimens.gapMd)) {
                 Text(suggestion.message, style = MaterialTheme.typography.bodyLarge)
-                val toTitle = suggestion.toTaskTitle
                 if (toTitle != null) {
+                    SectionTitle("现在这一步")
+                    Text(
+                        suggestion.fromActionText.ifBlank { suggestion.fromTaskTitle },
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    SectionTitle("改小后这一步")
+                    Text(
+                        suggestion.toActionText ?: toTitle,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
                     Text(
                         "原来：${suggestion.fromTaskTitle}（难度 ${suggestion.fromDifficulty} 级）",
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
                         "换成：$toTitle（难度 ${suggestion.toDifficulty ?: suggestion.fromDifficulty} 级）",
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                } else if (suggestion.variantAfter != null) {
+                } else if (hasVariant) {
+                    SectionTitle("现在这一步")
+                    Text(
+                        suggestion.fromExplanationText ?: suggestion.fromTaskTitle,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    suggestion.variantExplanationAfter?.takeIf { it.isNotBlank() }?.let { after ->
+                        SectionTitle("改小后这一步")
+                        Text(after, style = MaterialTheme.typography.bodyLarge)
+                    }
                     Text(
                         "还是做「${suggestion.fromTaskTitle}」，只换一种更容易听懂的讲法。",
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Text(
-                    "您同意才会换，不同意就还按原来的做。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                BigButton(
-                    label = "同意，换一换",
-                    enabled = !session.busy,
-                ) {
-                    session.launch(scope) { session.decide(card, suggestion.adjustmentId, "ACCEPT") }
+                if (toTitle != null || hasVariant) {
+                    Text(
+                        "您同意才会换，不同意就还按原来的做。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    BigButton(
+                        label = if (toTitle != null) "同意，降一级" else "同意，换讲法",
+                        enabled = !session.busy,
+                    ) {
+                        session.launch(scope) { session.decide(card, suggestion.adjustmentId, "ACCEPT") }
+                    }
                 }
                 QuietButton(
-                    label = "还是按原来的做",
+                    label = "先不降",
                     enabled = !session.busy,
                 ) {
                     session.launch(scope) { session.decide(card, suggestion.adjustmentId, "DECLINE") }
