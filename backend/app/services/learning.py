@@ -22,6 +22,7 @@ from .difficulty import (
     Suggestion,
     create_adjustment,
     evaluate,
+    next_variant_cursor,
     pending_adjustment,
     suggestion_payload,
 )
@@ -438,11 +439,125 @@ def _close_active_attempts(db: Session, item: PlanItem) -> None:
         item.status = "AVAILABLE"
 
 
-def decide_adjustment(db: Session, user: User, adjustment_id: str, decision: str) -> dict:
+def _owned_adjustment(db: Session, user: User, adjustment_id: str) -> tuple[DifficultyAdjustment, Plan, PlanItem]:
     adjustment = db.get(DifficultyAdjustment, adjustment_id)
     if adjustment is None:
         raise ApiError(404, "ADJUSTMENT_NOT_FOUND", "没有找到这条建议")
-    plan, item = owned_item(db, user, adjustment.plan_item_id)
+    item = db.get(PlanItem, adjustment.plan_item_id)
+    if item is None:
+        raise ApiError(404, "ADJUSTMENT_NOT_FOUND", "没有找到这条建议")
+    plan = db.get(Plan, item.plan_id)
+    if plan is None or plan.user_id != user.id:
+        raise ApiError(404, "ADJUSTMENT_NOT_FOUND", "没有找到这条建议")
+    return adjustment, plan, item
+
+
+def _revert_block_reason(item: PlanItem, adjustment: DifficultyAdjustment) -> str | None:
+    if adjustment.decision != "ACCEPT":
+        if adjustment.decision == "PENDING":
+            return "这条建议还没有处理，不用撤销"
+        return "这条建议当时没有采纳，不用撤销"
+    if adjustment.reverted_at is not None:
+        return "这条调整已经撤销过了"
+    if item.status == "COMPLETED":
+        return "这个任务已经完成了，不能再改回去"
+    if adjustment.to_task_id:
+        if item.current_task_id != adjustment.to_task_id:
+            return "后面的操作已经把任务换过了，这条调整不能单独撤销"
+    elif adjustment.variant_after is not None:
+        if item.variant_cursor != adjustment.variant_after:
+            return "后面的操作已经换过讲法了，这条调整不能单独撤销"
+    else:
+        return "这条建议当时没有改动任务"
+    return None
+
+
+def _adjustment_payload(db: Session, adjustment: DifficultyAdjustment, item: PlanItem) -> dict:
+    from_task = db.get(Task, adjustment.from_task_id)
+    to_task = db.get(Task, adjustment.to_task_id) if adjustment.to_task_id else None
+    reason = _revert_block_reason(item, adjustment)
+    return {
+        "adjustment_id": adjustment.id,
+        "plan_id": item.plan_id,
+        "plan_item_id": item.id,
+        "trigger_type": adjustment.trigger_type,
+        "score": adjustment.score,
+        "from_task_id": adjustment.from_task_id,
+        "from_task_title": from_task.title if from_task else "",
+        "from_difficulty": from_task.difficulty if from_task else 0,
+        "to_task_id": adjustment.to_task_id,
+        "to_task_title": to_task.title if to_task else None,
+        "to_difficulty": to_task.difficulty if to_task else None,
+        "variant_before": adjustment.variant_before,
+        "variant_after": adjustment.variant_after,
+        "decision": adjustment.decision,
+        "can_undo": reason is None,
+        "undo_block_reason": reason,
+        "created_at": adjustment.created_at,
+        "decided_at": adjustment.decided_at,
+        "reverted_at": adjustment.reverted_at,
+    }
+
+
+def list_adjustments(db: Session, user: User, plan_id: str | None = None) -> list[dict]:
+    stmt = (
+        select(DifficultyAdjustment, PlanItem)
+        .join(PlanItem, DifficultyAdjustment.plan_item_id == PlanItem.id)
+        .join(Plan, PlanItem.plan_id == Plan.id)
+        .where(Plan.user_id == user.id)
+        .order_by(DifficultyAdjustment.created_at.desc(), DifficultyAdjustment.id.desc())
+    )
+    if plan_id:
+        stmt = stmt.where(Plan.id == plan_id)
+    rows = db.execute(stmt).all()
+    return [_adjustment_payload(db, adjustment, item) for adjustment, item in rows]
+
+
+def undo_adjustment(db: Session, user: User, adjustment_id: str) -> dict:
+    adjustment, plan, item = _owned_adjustment(db, user, adjustment_id)
+    reason = _revert_block_reason(item, adjustment)
+    if reason is not None:
+        raise ApiError(409, "ADJUSTMENT_NOT_REVERTIBLE", reason)
+
+    now = utcnow()
+    if adjustment.to_task_id:
+        item.current_task_id = adjustment.from_task_id
+    item.variant_cursor = adjustment.variant_before or 0
+    adjustment.reverted_at = now
+    db.flush()
+    _close_active_attempts(db, item)
+    db.commit()
+
+    current = current_task_payload(db, plan) if plan.current_plan_item_id else None
+    return {
+        "adjustment_id": adjustment.id,
+        "reverted_at": now,
+        "current_task": current["task"] if current else None,
+    }
+
+
+def next_task_variant(db: Session, user: User, plan_id: str) -> dict:
+    plan = owned_plan(db, user, plan_id)
+    item = db.get(PlanItem, plan.current_plan_item_id) if plan.current_plan_item_id else None
+    if item is None:
+        raise ApiError(409, "PLAN_COMPLETED", "这个计划的任务都完成啦")
+    if item.status == "COMPLETED":
+        raise ApiError(409, "TASK_ALREADY_COMPLETED", "这个任务已经完成啦")
+
+    next_cursor = next_variant_cursor(db, item.current_task_id, item.variant_cursor)
+    changed = next_cursor is not None
+    if changed:
+        item.variant_cursor = next_cursor
+        db.commit()
+
+    payload = current_task_payload(db, plan)
+    if payload is None:
+        raise ApiError(409, "PLAN_COMPLETED", "这个计划的任务都完成啦")
+    return {"changed": changed, "current_task": payload}
+
+
+def decide_adjustment(db: Session, user: User, adjustment_id: str, decision: str) -> dict:
+    adjustment, plan, item = _owned_adjustment(db, user, adjustment_id)
 
     applied = False
     if adjustment.decision == "PENDING":
@@ -453,7 +568,7 @@ def decide_adjustment(db: Session, user: User, adjustment_id: str, decision: str
                 item.current_task_id = adjustment.to_task_id
                 item.variant_cursor = 0
                 applied = True
-            elif adjustment.variant_after:
+            elif adjustment.variant_after is not None:
                 item.variant_cursor = adjustment.variant_after
                 applied = True
             if applied:

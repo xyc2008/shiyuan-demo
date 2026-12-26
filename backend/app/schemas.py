@@ -198,10 +198,14 @@ class SuggestionOut(BaseModel):
     from_task_id: str
     from_task_title: str
     from_difficulty: int
+    from_action_text: str
+    from_explanation_text: str | None
     to_task_id: str | None
     to_task_title: str | None
     to_difficulty: int | None
+    to_action_text: str | None
     variant_after: int | None
+    variant_explanation_after: str | None
     message: str
 
 
@@ -226,6 +230,44 @@ class DecisionResponse(BaseModel):
     adjustment_id: str
     decision: str
     applied: bool
+    current_task: TaskCard | None
+
+
+class NextVariantResponse(BaseModel):
+    changed: bool
+    current_task: CurrentTaskResponse
+
+
+class AdjustmentOut(BaseModel):
+    adjustment_id: str
+    plan_id: str
+    plan_item_id: str
+    trigger_type: str
+    score: int
+    from_task_id: str
+    from_task_title: str
+    from_difficulty: int
+    to_task_id: str | None
+    to_task_title: str | None
+    to_difficulty: int | None
+    variant_before: int
+    variant_after: int | None
+    decision: str
+    can_undo: bool
+    undo_block_reason: str | None
+    created_at: UtcDatetime
+    decided_at: UtcDatetime | None
+    reverted_at: UtcDatetime | None
+
+
+class AdjustmentListResponse(BaseModel):
+    items: list[AdjustmentOut]
+    total: int
+
+
+class AdjustmentUndoResponse(BaseModel):
+    adjustment_id: str
+    reverted_at: UtcDatetime
     current_task: TaskCard | None
 
 
