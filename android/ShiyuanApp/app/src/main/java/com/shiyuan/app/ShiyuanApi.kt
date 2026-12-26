@@ -8,6 +8,8 @@ class ApiError(val code: String, message: String) : Exception(message)
 
 object ShiyuanApi {
     private const val TIMEOUT_MS = 15_000
+    // 后端还要转发给语音识别服务（后端自己超时 30 秒），这里给足余量
+    private const val TRANSCRIBE_TIMEOUT_MS = 45_000
 
     var token: String? = null
     var baseUrl: String? = null
@@ -40,7 +42,13 @@ object ShiyuanApi {
         }
     }
 
-    fun upload(path: String, bytes: ByteArray, filename: String, mime: String): JSONObject {
+    fun upload(
+        path: String,
+        bytes: ByteArray,
+        filename: String,
+        mime: String,
+        readTimeoutMs: Int = TIMEOUT_MS,
+    ): JSONObject {
         val boundary = "----shiyuan" + System.currentTimeMillis()
         val head = (
             "--$boundary\r\n" +
@@ -52,7 +60,7 @@ object ShiyuanApi {
         try {
             conn.requestMethod = "POST"
             conn.connectTimeout = TIMEOUT_MS
-            conn.readTimeout = TIMEOUT_MS
+            conn.readTimeout = readTimeoutMs
             conn.doOutput = true
             conn.setRequestProperty("Accept", "application/json")
             conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
@@ -67,6 +75,9 @@ object ShiyuanApi {
             conn.disconnect()
         }
     }
+
+    fun transcribe(bytes: ByteArray, filename: String, mime: String): JSONObject =
+        upload("/api/v1/asr/transcriptions", bytes, filename, mime, readTimeoutMs = TRANSCRIBE_TIMEOUT_MS)
 
     fun getBytes(path: String): ByteArray {
         val conn = endpoint(path).openConnection() as HttpURLConnection

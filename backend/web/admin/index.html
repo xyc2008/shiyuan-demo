@@ -1,0 +1,675 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>拾愿 · 管理后台</title>
+<style>
+  * { box-sizing: border-box; }
+  html { font-size: 18px; }
+  body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f6f3ee; color: #222; line-height: 1.6; }
+  [hidden] { display: none !important; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; max-width: 920px; margin: 0 auto; padding: 18px 20px 0; }
+  h1 { font-size: 26px; margin: 0; }
+  h2 { font-size: 22px; margin: 0 0 10px; }
+  h3 { font-size: 20px; margin: 8px 0 4px; }
+  #banner { position: sticky; top: 0; background: #c62828; color: #fff; padding: 12px 20px; font-size: 18px; z-index: 10; text-align: center; }
+  #flash { position: sticky; top: 0; background: #2e7d32; color: #fff; padding: 12px 20px; font-size: 18px; z-index: 10; text-align: center; }
+  main { max-width: 920px; margin: 0 auto; padding: 16px 20px 64px; }
+  p { margin: 8px 0; }
+  .hint { font-size: 16px; color: #666; }
+  .tabs { display: flex; gap: 8px; margin: 14px 0; flex-wrap: wrap; }
+  .tab { min-height: 48px; font-size: 18px; border-radius: 12px; border: 2px solid #999; background: #fff; color: #444; padding: 8px 18px; cursor: pointer; font-family: inherit; }
+  .tab.active { border-color: #2e7d32; background: #2e7d32; color: #fff; }
+  .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
+  select, input, textarea { font-size: 18px; font-family: inherit; padding: 10px 12px; border: 2px solid #bbb; border-radius: 10px; background: #fff; color: #222; }
+  textarea { width: 100%; min-height: 84px; }
+  .btn { min-height: 48px; font-size: 18px; border-radius: 12px; border: 2px solid #2e7d32; background: #fff; color: #1b5e20; padding: 8px 16px; cursor: pointer; font-family: inherit; }
+  .btn.primary { background: #2e7d32; color: #fff; }
+  .btn.secondary { border-color: #999; color: #444; }
+  .btn.danger { border-color: #b71c1c; color: #b71c1c; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .card { display: block; width: 100%; text-align: left; background: #fff; border: 2px solid #d8d0c4; border-radius: 14px; padding: 14px 18px; margin: 12px 0; }
+  .card-head { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .code { font-weight: 700; font-size: 18px; }
+  .badge { display: inline-block; border-radius: 8px; padding: 2px 10px; font-size: 16px; background: #e3e3e3; color: #333; }
+  .badge.status-DRAFT { background: #fff3cd; color: #8a6d00; }
+  .badge.status-IN_REVIEW { background: #d6e9ff; color: #0b4f8a; }
+  .badge.status-APPROVED { background: #dcefd9; color: #1b5e20; }
+  .badge.status-REJECTED { background: #fbdada; color: #8e1616; }
+  .badge.status-ARCHIVED { background: #e6e6e6; color: #555; }
+  .badge.status-OPEN { background: #fff3cd; color: #8a6d00; }
+  .badge.status-PLANNED { background: #dcefd9; color: #1b5e20; }
+  .badge.status-CLOSED { background: #e6e6e6; color: #555; }
+  .meta { font-size: 16px; color: #666; margin: 4px 0; }
+  .body { font-size: 18px; margin: 4px 0; white-space: pre-wrap; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  .form label { display: block; font-size: 16px; color: #555; margin: 10px 0 4px; }
+  .form input[type=text], .form input[type=number], .form input[type=password], .form select { width: 100%; }
+  .form .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 14px; }
+  .form .check { display: flex; align-items: center; gap: 8px; font-size: 18px; color: #222; margin-top: 12px; }
+  .form .check input { width: 22px; height: 22px; }
+  .stat-rows { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 6px 0 0; font-size: 18px; }
+  .stat-rows dt { color: #555; }
+  .stat-rows dd { margin: 0; font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="banner" hidden></div>
+<div id="flash" hidden></div>
+<header>
+  <h1>拾愿 · 管理后台</h1>
+  <div>
+    <span id="session-state" class="hint"></span>
+    <button id="logout" class="btn secondary" hidden>退出</button>
+  </div>
+</header>
+<main>
+
+  <section id="login-view" class="card">
+    <h2>请输入管理口令</h2>
+    <p class="hint">口令就是服务器配置里的 ADMIN_TOKEN。这里只在本浏览器标签页记住，关掉就清空。</p>
+    <label for="token-input" class="hint">管理口令</label>
+    <input id="token-input" type="password" autocomplete="current-password" placeholder="请输入管理口令" style="width:100%">
+    <div class="actions">
+      <button id="login-btn" class="btn primary">进入后台</button>
+    </div>
+  </section>
+
+  <section id="app-view" hidden>
+    <nav class="tabs" aria-label="后台分区">
+      <button class="tab" data-tab="stats">总览</button>
+      <button class="tab" data-tab="tasks">任务库</button>
+      <button class="tab" data-tab="requests">内容缺口</button>
+    </nav>
+
+    <section id="tab-stats" class="tab-panel">
+      <div class="toolbar">
+        <button id="stats-refresh" class="btn secondary">刷新</button>
+      </div>
+      <div id="stats-grid"></div>
+    </section>
+
+    <section id="tab-tasks" class="tab-panel" hidden>
+      <div class="toolbar">
+        <select id="task-status-filter" aria-label="按状态筛选">
+          <option value="">全部状态</option>
+          <option value="DRAFT">草稿</option>
+          <option value="IN_REVIEW">待审核</option>
+          <option value="APPROVED">已通过</option>
+          <option value="REJECTED">已驳回</option>
+          <option value="ARCHIVED">已归档</option>
+        </select>
+        <input id="task-search" type="text" placeholder="按编号或标题搜索">
+        <button id="task-reload" class="btn secondary">查询</button>
+        <button id="task-new" class="btn primary">新建任务</button>
+      </div>
+
+      <form id="task-form" class="card form" hidden>
+        <h2 id="task-form-title">新建任务</h2>
+        <p class="hint" id="task-form-note" hidden>修改不会动到任务的讲法，讲法只在新建时录入。</p>
+        <div class="grid2">
+          <div>
+            <label for="tf-code">任务编号</label>
+            <input id="tf-code" type="text" maxlength="32" required placeholder="例如 G-31">
+          </div>
+          <div>
+            <label for="tf-title">标题</label>
+            <input id="tf-title" type="text" maxlength="80" required placeholder="一句话说清做什么">
+          </div>
+          <div>
+            <label for="tf-interest">兴趣分类</label>
+            <select id="tf-interest"></select>
+          </div>
+          <div>
+            <label for="tf-skill">技能点</label>
+            <select id="tf-skill"></select>
+          </div>
+          <div>
+            <label for="tf-difficulty">难度（1–5）</label>
+            <input id="tf-difficulty" type="number" min="1" max="5" value="1" required>
+          </div>
+          <div>
+            <label for="tf-min-minutes">至少需要几分钟</label>
+            <input id="tf-min-minutes" type="number" min="1" max="60" value="10" required>
+          </div>
+          <div>
+            <label for="tf-sort">排序号（越小越靠前）</label>
+            <input id="tf-sort" type="number" value="0">
+          </div>
+          <div>
+            <label for="tf-materials">要准备的东西（用逗号隔开）</label>
+            <input id="tf-materials" type="text" placeholder="例如 喷壶，清水">
+          </div>
+        </div>
+        <label for="tf-action">要做的事</label>
+        <textarea id="tf-action" maxlength="500" required placeholder="一条具体、马上能做的小动作"></textarea>
+        <label for="tf-criteria">怎样算完成</label>
+        <textarea id="tf-criteria" maxlength="2000" required placeholder="做到什么程度就算完成"></textarea>
+        <div id="tf-explanation-row">
+          <label for="tf-explanation">默认讲法（可不填，不填就用「要做的事」）</label>
+          <textarea id="tf-explanation" maxlength="2000" placeholder="用大白话把这件事讲一遍"></textarea>
+        </div>
+        <label class="check">
+          <input id="tf-balcony" type="checkbox">
+          需要阳台
+        </label>
+        <div class="actions">
+          <button type="submit" class="btn primary">保存</button>
+          <button type="button" id="task-form-cancel" class="btn secondary">取消</button>
+        </div>
+      </form>
+
+      <p id="task-count" class="hint"></p>
+      <div id="task-list"></div>
+    </section>
+
+    <section id="tab-requests" class="tab-panel" hidden>
+      <div class="toolbar">
+        <select id="request-status-filter" aria-label="按状态筛选">
+          <option value="">全部状态</option>
+          <option value="OPEN">待处理</option>
+          <option value="IN_REVIEW">处理中</option>
+          <option value="PLANNED">已排期</option>
+          <option value="CLOSED">已关闭</option>
+        </select>
+        <button id="request-reload" class="btn secondary">刷新</button>
+      </div>
+      <p id="request-count" class="hint"></p>
+      <div id="request-list"></div>
+    </section>
+  </section>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var TOKEN_KEY = 'shiyuan_admin_token';
+  var state = { token: sessionStorage.getItem(TOKEN_KEY) || '', tab: 'stats', editingId: null };
+
+  var INTERESTS = [
+    ['gardening', '养花'],
+    ['calligraphy', '书法'],
+    ['painting', '绘画'],
+    ['music', '音乐'],
+    ['reading', '阅读'],
+    ['photography', '摄影'],
+    ['cooking', '烹饪'],
+    ['handcraft', '手工'],
+    ['other', '其他']
+  ];
+  var SKILL_POINTS = [
+    ['identify_plant', '认识植物'],
+    ['judge_watering', '判断要不要浇水'],
+    ['water_thoroughly', '一次浇透'],
+    ['rotate_light', '挪到有光的地方'],
+    ['record_new_leaf', '记录新叶'],
+    ['judge_yellow_leaf', '判断叶子发黄'],
+    ['other', '其他']
+  ];
+  var TASK_STATUS = { DRAFT: '草稿', IN_REVIEW: '待审核', APPROVED: '已通过', REJECTED: '已驳回', ARCHIVED: '已归档' };
+  var REQUEST_STATUS = { OPEN: '待处理', IN_REVIEW: '处理中', PLANNED: '已排期', CLOSED: '已关闭' };
+  var REQUEST_REASON = { NO_EXACT_MATCH: '没有正好合适的任务', OUT_OF_SCOPE: '超出当前任务范围', LIBRARY_GAP: '任务库缺口' };
+
+  function $(id) { return document.getElementById(id); }
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function labelOf(pairs, value) {
+    for (var i = 0; i < pairs.length; i++) {
+      if (pairs[i][0] === value) return pairs[i][1];
+    }
+    return value || '未填写';
+  }
+
+  function formatTime(value) {
+    if (!value) return '';
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return String(value);
+    return date.toLocaleString('zh-CN', { hour12: false });
+  }
+
+  function showError(message, code) {
+    var banner = $('banner');
+    banner.textContent = code ? message + '（' + code + '）' : message;
+    banner.hidden = false;
+  }
+
+  function hideError() {
+    $('banner').hidden = true;
+    $('banner').textContent = '';
+  }
+
+  var flashTimer = null;
+  function flash(message) {
+    var node = $('flash');
+    node.textContent = message;
+    node.hidden = false;
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(function () { node.hidden = true; }, 2500);
+  }
+
+  async function api(path, options) {
+    options = options || {};
+    var headers = { 'X-Admin-Token': state.token };
+    if (options.body) headers['Content-Type'] = 'application/json';
+    var response;
+    try {
+      response = await fetch(path, { method: options.method || 'GET', headers: headers, body: options.body });
+    } catch (err) {
+      var offline = new Error('连不上服务器，请检查服务是否已经启动');
+      offline.code = 'NETWORK_ERROR';
+      offline.status = 0;
+      throw offline;
+    }
+    var body = null;
+    try { body = await response.json(); } catch (err) { body = null; }
+    if (!response.ok) {
+      var detail = (body && body.error) || {};
+      var error = new Error(detail.message || ('操作没成功（' + response.status + '）'));
+      error.code = detail.code || '';
+      error.status = response.status;
+      throw error;
+    }
+    return body;
+  }
+
+  function handleApiError(error) {
+    if (error.status === 403 || error.status === 503 || error.status === 0) {
+      if (error.status === 403 || error.code === 'ADMIN_NOT_CONFIGURED') {
+        sessionStorage.removeItem(TOKEN_KEY);
+        state.token = '';
+        setLoggedIn(false);
+      }
+    }
+    showError(error.message, error.code);
+  }
+
+  function setLoggedIn(flag) {
+    $('login-view').hidden = flag;
+    $('app-view').hidden = !flag;
+    $('logout').hidden = !flag;
+    $('session-state').textContent = flag ? '已登录' : '';
+    if (!flag) {
+      hideError();
+      closeTaskForm();
+    }
+  }
+
+  function fillSelect(select, pairs) {
+    select.innerHTML = '';
+    pairs.forEach(function (pair) {
+      var option = el('option', '', pair[1]);
+      option.value = pair[0];
+      select.appendChild(option);
+    });
+  }
+
+  function actionBtn(text, kind, handler) {
+    var button = el('button', 'btn ' + kind, text);
+    button.type = 'button';
+    button.addEventListener('click', handler);
+    return button;
+  }
+
+  async function runAction(block, okMessage) {
+    hideError();
+    try {
+      await block();
+      if (okMessage) flash(okMessage);
+      await refreshCurrentTab();
+    } catch (error) {
+      handleApiError(error);
+    }
+  }
+
+  function showTab(name) {
+    state.tab = name;
+    var tabs = document.querySelectorAll('.tab');
+    for (var i = 0; i < tabs.length; i++) {
+      tabs[i].classList.toggle('active', tabs[i].getAttribute('data-tab') === name);
+    }
+    ['stats', 'tasks', 'requests'].forEach(function (key) {
+      $('tab-' + key).hidden = key !== name;
+    });
+    refreshCurrentTab().catch(handleApiError);
+  }
+
+  function refreshCurrentTab() {
+    if (state.tab === 'stats') return loadStats();
+    if (state.tab === 'tasks') return loadTasks();
+    return loadRequests();
+  }
+
+  async function loadStats() {
+    var data = await api('/api/v1/admin/stats');
+    var grid = $('stats-grid');
+    grid.innerHTML = '';
+    grid.appendChild(statCard('任务库（按状态）', countRows(data.tasks, TASK_STATUS)));
+    grid.appendChild(statCard('内容缺口（按状态）', countRows(data.content_requests, REQUEST_STATUS)));
+    grid.appendChild(statCard('愿望', [
+      ['总数', data.wishes.total],
+      ['按状态', joinCounts(data.wishes.by_status, {})],
+      ['按兴趣', joinCounts(data.wishes.by_interest, mapLabels(INTERESTS))],
+      ['按错误码', joinCounts(data.wishes.by_error_code, {})]
+    ]));
+    grid.appendChild(statCard('其他', [
+      ['用户', data.users],
+      ['计划', data.plans],
+      ['作品', data.works],
+      ['尝试', data.attempts],
+      ['学习记录', data.learning_records]
+    ]));
+  }
+
+  function mapLabels(pairs) {
+    var out = {};
+    pairs.forEach(function (pair) { out[pair[0]] = pair[1]; });
+    return out;
+  }
+
+  function countRows(counts, labels) {
+    var keys = Object.keys(counts || {});
+    if (!keys.length) return [['暂无记录', 0]];
+    return keys.map(function (key) { return [labels[key] || key, counts[key]]; });
+  }
+
+  function joinCounts(counts, labels) {
+    var keys = Object.keys(counts || {});
+    if (!keys.length) return '暂无';
+    return keys.map(function (key) { return (labels[key] || key) + ' ' + counts[key]; }).join('，');
+  }
+
+  function statCard(title, rows) {
+    var card = el('article', 'card');
+    card.appendChild(el('h3', '', title));
+    var list = el('dl', 'stat-rows');
+    rows.forEach(function (row) {
+      list.appendChild(el('dt', '', row[0]));
+      list.appendChild(el('dd', '', String(row[1])));
+    });
+    card.appendChild(list);
+    return card;
+  }
+
+  async function loadTasks() {
+    var params = new URLSearchParams();
+    params.set('limit', '200');
+    var status = $('task-status-filter').value;
+    var q = $('task-search').value.trim();
+    if (status) params.set('status', status);
+    if (q) params.set('q', q);
+    var data = await api('/api/v1/admin/tasks?' + params.toString());
+    var list = $('task-list');
+    list.innerHTML = '';
+    $('task-count').textContent = '共 ' + data.total + ' 条，本页显示 ' + data.items.length + ' 条';
+    if (!data.items.length) {
+      list.appendChild(el('p', 'hint', '没有符合条件的任务'));
+      return;
+    }
+    data.items.forEach(function (task) { list.appendChild(taskCard(task)); });
+  }
+
+  function taskCard(task) {
+    var card = el('article', 'card');
+    var head = el('div', 'card-head');
+    head.appendChild(el('span', 'code', task.code));
+    head.appendChild(el('span', 'badge status-' + task.status, TASK_STATUS[task.status] || task.status));
+    head.appendChild(el('span', 'hint', '版本 v' + task.content_version + ' · 讲法 ' + task.variant_count + ' 条'));
+    card.appendChild(head);
+    card.appendChild(el('h3', '', task.title));
+    card.appendChild(el('p', 'meta',
+      labelOf(INTERESTS, task.interest) + ' / ' + labelOf(SKILL_POINTS, task.skill_point) +
+      ' · 难度 ' + task.difficulty + ' · 至少 ' + task.min_minutes + ' 分钟' +
+      (task.requires_balcony ? ' · 需要阳台' : '')));
+    card.appendChild(el('p', 'body', '要做的事：' + task.action_text));
+    card.appendChild(el('p', 'body', '怎样算完成：' + task.criteria_text));
+    if (task.materials && task.materials.length) {
+      card.appendChild(el('p', 'meta', '要准备：' + task.materials.join('、')));
+    }
+    if (task.review_note) {
+      card.appendChild(el('p', 'meta', '审核备注：' + task.review_note));
+    }
+    if (task.submitted_at) {
+      card.appendChild(el('p', 'meta', '提交审核时间：' + formatTime(task.submitted_at)));
+    }
+
+    var actions = el('div', 'actions');
+    if (task.status !== 'ARCHIVED') {
+      actions.appendChild(actionBtn('编辑', 'secondary', function () { openTaskForm(task); }));
+    }
+    if (task.status === 'DRAFT' || task.status === 'REJECTED') {
+      actions.appendChild(actionBtn('提交审核', 'primary', function () {
+        runAction(function () {
+          return api('/api/v1/admin/tasks/' + task.id + '/submit', { method: 'POST' });
+        }, '已提交审核');
+      }));
+    }
+    if (task.status === 'IN_REVIEW') {
+      actions.appendChild(actionBtn('通过', 'primary', function () {
+        runAction(function () {
+          return api('/api/v1/admin/tasks/' + task.id + '/review', {
+            method: 'POST',
+            body: JSON.stringify({ decision: 'APPROVE' })
+          });
+        }, '已通过');
+      }));
+      actions.appendChild(actionBtn('驳回', 'danger', function () {
+        var note = window.prompt('驳回原因（给录入的人看，可以不填）', '');
+        if (note === null) return;
+        runAction(function () {
+          return api('/api/v1/admin/tasks/' + task.id + '/review', {
+            method: 'POST',
+            body: JSON.stringify({ decision: 'REJECT', note: note })
+          });
+        }, '已驳回');
+      }));
+    }
+    if (task.status !== 'ARCHIVED') {
+      actions.appendChild(actionBtn('归档', 'secondary', function () {
+        if (!window.confirm('确定把「' + task.title + '」归档吗？归档后不再出现在任务库里。')) return;
+        runAction(function () {
+          return api('/api/v1/admin/tasks/' + task.id + '/archive', { method: 'POST' });
+        }, '已归档');
+      }));
+    }
+    if (actions.childNodes.length) card.appendChild(actions);
+    return card;
+  }
+
+  function openTaskForm(task) {
+    hideError();
+    state.editingId = task ? task.id : null;
+    $('task-form-title').textContent = task ? '编辑任务 ' + task.code : '新建任务';
+    $('task-form-note').hidden = !task;
+    $('tf-explanation-row').hidden = !!task;
+    $('tf-code').value = task ? task.code : '';
+    $('tf-title').value = task ? task.title : '';
+    $('tf-interest').value = task ? task.interest : 'gardening';
+    $('tf-skill').value = task ? task.skill_point : 'judge_watering';
+    $('tf-difficulty').value = task ? task.difficulty : 1;
+    $('tf-min-minutes').value = task ? task.min_minutes : 10;
+    $('tf-sort').value = task ? task.sort_order : 0;
+    $('tf-materials').value = task ? (task.materials || []).join('，') : '';
+    $('tf-action').value = task ? task.action_text : '';
+    $('tf-criteria').value = task ? task.criteria_text : '';
+    $('tf-explanation').value = '';
+    $('tf-balcony').checked = !!(task && task.requires_balcony);
+    $('task-form').hidden = false;
+    $('task-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function closeTaskForm() {
+    state.editingId = null;
+    $('task-form').hidden = true;
+  }
+
+  async function submitTaskForm(event) {
+    event.preventDefault();
+    hideError();
+    var payload = {
+      code: $('tf-code').value.trim(),
+      title: $('tf-title').value.trim(),
+      interest: $('tf-interest').value,
+      skill_point: $('tf-skill').value,
+      action_text: $('tf-action').value.trim(),
+      criteria_text: $('tf-criteria').value.trim(),
+      materials: $('tf-materials').value.split(/[,，、\n]/).map(function (s) { return s.trim(); }).filter(Boolean),
+      difficulty: Number($('tf-difficulty').value),
+      min_minutes: Number($('tf-min-minutes').value),
+      requires_balcony: $('tf-balcony').checked,
+      sort_order: Number($('tf-sort').value || 0)
+    };
+    try {
+      if (state.editingId) {
+        await api('/api/v1/admin/tasks/' + state.editingId, { method: 'PATCH', body: JSON.stringify(payload) });
+        flash('已保存修改');
+      } else {
+        var explanation = $('tf-explanation').value.trim();
+        if (explanation) {
+          payload.variants = [{ variant_no: 1, is_primary: true, explanation_text: explanation }];
+        }
+        await api('/api/v1/admin/tasks', { method: 'POST', body: JSON.stringify(payload) });
+        flash('任务已建档（草稿），记得提交审核');
+      }
+      closeTaskForm();
+      await loadTasks();
+    } catch (error) {
+      handleApiError(error);
+    }
+  }
+
+  async function loadRequests() {
+    var params = new URLSearchParams();
+    var status = $('request-status-filter').value;
+    if (status) params.set('status', status);
+    var query = params.toString();
+    var data = await api('/api/v1/admin/content-requests' + (query ? '?' + query : ''));
+    var list = $('request-list');
+    list.innerHTML = '';
+    $('request-count').textContent = '共 ' + data.total + ' 条';
+    if (!data.items.length) {
+      list.appendChild(el('p', 'hint', '现在没有内容缺口记录'));
+      return;
+    }
+    data.items.forEach(function (row) { list.appendChild(requestCard(row)); });
+  }
+
+  function requestCard(row) {
+    var card = el('article', 'card');
+    var head = el('div', 'card-head');
+    head.appendChild(el('span', 'badge status-' + row.status, REQUEST_STATUS[row.status] || row.status));
+    head.appendChild(el('span', 'hint', '兴趣：' + labelOf(INTERESTS, row.interest)));
+    head.appendChild(el('span', 'hint', '原因：' + (REQUEST_REASON[row.reason] || row.reason)));
+    card.appendChild(head);
+    card.appendChild(el('h3', '', row.goal_snapshot || '（没有留下愿望原话）'));
+    card.appendChild(el('p', 'meta', '记录时间：' + formatTime(row.created_at) + ' · 编号 ' + row.id));
+
+    var actions = el('div', 'actions');
+    var select = el('select');
+    Object.keys(REQUEST_STATUS).forEach(function (key) {
+      var option = el('option', '', REQUEST_STATUS[key]);
+      option.value = key;
+      if (key === row.status) option.selected = true;
+      select.appendChild(option);
+    });
+    actions.appendChild(select);
+    actions.appendChild(actionBtn('改状态', 'primary', function () {
+      runAction(function () {
+        return api('/api/v1/admin/content-requests/' + row.id, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: select.value })
+        });
+      }, '状态已更新');
+    }));
+    card.appendChild(actions);
+    return card;
+  }
+
+  async function enterApp() {
+    hideError();
+    try {
+      await api('/api/v1/admin/stats');
+      setLoggedIn(true);
+      showTab('stats');
+    } catch (error) {
+      sessionStorage.removeItem(TOKEN_KEY);
+      state.token = '';
+      setLoggedIn(false);
+      showError(error.message, error.code);
+    }
+  }
+
+  async function handleLogin() {
+    hideError();
+    var token = $('token-input').value.trim();
+    if (!token) {
+      showError('请先输入管理口令');
+      return;
+    }
+    state.token = token;
+    try {
+      await api('/api/v1/admin/stats');
+      sessionStorage.setItem(TOKEN_KEY, token);
+      $('token-input').value = '';
+      await enterApp();
+    } catch (error) {
+      state.token = '';
+      sessionStorage.removeItem(TOKEN_KEY);
+      setLoggedIn(false);
+      showError(error.message, error.code);
+    }
+  }
+
+  function bindEvents() {
+    $('login-btn').addEventListener('click', handleLogin);
+    $('token-input').addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') handleLogin();
+    });
+    $('logout').addEventListener('click', function () {
+      sessionStorage.removeItem(TOKEN_KEY);
+      state.token = '';
+      hideError();
+      setLoggedIn(false);
+    });
+    var tabs = document.querySelectorAll('.tab');
+    for (var i = 0; i < tabs.length; i++) {
+      (function (button) {
+        button.addEventListener('click', function () { showTab(button.getAttribute('data-tab')); });
+      })(tabs[i]);
+    }
+    $('stats-refresh').addEventListener('click', function () { runAction(function () { return Promise.resolve(); }, ''); });
+    $('task-reload').addEventListener('click', function () { runAction(function () { return Promise.resolve(); }, ''); });
+    $('task-status-filter').addEventListener('change', function () { runAction(function () { return Promise.resolve(); }, ''); });
+    $('task-search').addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') { event.preventDefault(); runAction(function () { return Promise.resolve(); }, ''); }
+    });
+    $('task-new').addEventListener('click', function () { openTaskForm(null); });
+    $('task-form-cancel').addEventListener('click', closeTaskForm);
+    $('task-form').addEventListener('submit', submitTaskForm);
+    $('request-reload').addEventListener('click', function () { runAction(function () { return Promise.resolve(); }, ''); });
+    $('request-status-filter').addEventListener('change', function () { runAction(function () { return Promise.resolve(); }, ''); });
+  }
+
+  function init() {
+    fillSelect($('tf-interest'), INTERESTS);
+    fillSelect($('tf-skill'), SKILL_POINTS);
+    bindEvents();
+    if (state.token) {
+      enterApp();
+    } else {
+      setLoggedIn(false);
+    }
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

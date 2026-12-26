@@ -1,9 +1,14 @@
 package com.shiyuan.app
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.media.MediaRecorder
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -34,6 +39,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -51,10 +57,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.shiyuan.app.ui.common.MAX_VOICE_MS
+import com.shiyuan.app.ui.common.VOICE_FILENAME
+import com.shiyuan.app.ui.common.VOICE_MIME
 import com.shiyuan.app.ui.common.announcesWhenItChanges
 import com.shiyuan.app.ui.common.asScreenTitle
 import com.shiyuan.app.ui.common.asSectionTitle
+import com.shiyuan.app.ui.common.shouldRetryAsr
 import com.shiyuan.app.ui.common.shouldShowScrollHint
+import com.shiyuan.app.ui.common.taskSpeechText
+import com.shiyuan.app.ui.common.voiceFallbackPresets
 import com.shiyuan.app.ui.theme.FontSize
 import com.shiyuan.app.ui.theme.ShiyuanDimens
 import com.shiyuan.app.ui.theme.ShiyuanTheme
@@ -63,7 +75,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
+import java.util.Locale
 
 private const val PREFS_NAME = "shiyuan_prefs"
 private const val KEY_TOKEN = "access_token"
@@ -71,6 +85,8 @@ private const val KEY_BASE_URL = "base_url"
 private const val KEY_FONT_SIZE = "font_size"
 private const val MAX_PHOTO_BYTES = 5 * 1024 * 1024
 private const val MAX_NOTE_CHARS = 300
+private const val KEY_VOICE_NOTICE = "voice_notice"
+private const val VOICE_CACHE_NAME = "wish_voice.m4a"
 private val ISO_DAY = Regex("^(\\d{4})-(\\d{2})-(\\d{2})$")
 
 private enum class Health { CHECKING, CONNECTED, FAILED }
@@ -102,9 +118,13 @@ private data class Suggestion(
     val message: String,
     val fromTaskTitle: String,
     val fromDifficulty: Int,
+    val fromActionText: String,
+    val fromExplanationText: String?,
     val toTaskTitle: String?,
     val toDifficulty: Int?,
+    val toActionText: String?,
     val variantAfter: Int?,
+    val variantExplanationAfter: String?,
 )
 
 private data class WorkItem(
@@ -133,6 +153,8 @@ private sealed interface Screen {
     data class Done(val work: WorkItem?) : Screen
     data class Works(val items: List<WorkItem>) : Screen
     data class Failed(val message: String, val back: Screen) : Screen
+    data class Transcribe(val text: String) : Screen
+    data class VoiceFallback(val message: String) : Screen
 }
 
 private fun JSONObject.text(key: String): String = if (isNull(key)) "" else optString(key, "")
@@ -163,6 +185,10 @@ private class ShiyuanSession(context: Context) {
         private set
     var fontSize by mutableStateOf(FontSize.STANDARD)
         private set
+    var asrAvailable by mutableStateOf(false)
+        private set
+    var voiceNoticeAccepted by mutableStateOf(false)
+        private set
 
     private var token: String? = null
     private var wishId: String? = null
@@ -181,6 +207,7 @@ private class ShiyuanSession(context: Context) {
         prefs.getString(KEY_FONT_SIZE, null)?.let { saved ->
             FontSize.entries.firstOrNull { it.name == saved }?.let { fontSize = it }
         }
+        voiceNoticeAccepted = prefs.getBoolean(KEY_VOICE_NOTICE, false)
     }
 
     fun launch(scope: CoroutineScope, block: suspend () -> Unit) {
@@ -246,9 +273,16 @@ private class ShiyuanSession(context: Context) {
         attemptItemId = null
         serverUrl = BuildConfig.API_BASE
         fontSize = FontSize.STANDARD
+        asrAvailable = false
+        voiceNoticeAccepted = false
         health = Health.CHECKING
         healthIssue = null
         screen = Screen.Home
+    }
+
+    fun acceptVoiceNotice() {
+        voiceNoticeAccepted = true
+        prefs.edit().putBoolean(KEY_VOICE_NOTICE, true).apply()
     }
 
     fun changeServerUrl(raw: String) {
@@ -306,26 +340,29 @@ private class ShiyuanSession(context: Context) {
             val body = io { ShiyuanApi.get("/healthz") }
             if (body.optString("status") == "ok") {
                 health = Health.CONNECTED
+                asrAvailable = body.optJSONObject("features")?.optBoolean("asr", false) ?: false
             } else {
                 health = Health.FAILED
+                asrAvailable = false
                 healthIssue = "服务返回不正常"
             }
         } catch (e: IOException) {
             health = Health.FAILED
+            asrAvailable = false
             healthIssue = "连不上服务器，请检查网络或地址"
         } catch (e: Exception) {
             health = Health.FAILED
+            asrAvailable = false
             healthIssue = e.message ?: "连不上服务器"
         }
     }
 
-    suspend fun submitWish(content: String) {
+    suspend fun submitWish(content: String, inputMode: String = "TEXT", presetId: String? = null) {
         val wish = io {
             authed {
-                ShiyuanApi.post(
-                    "/api/v1/wishes",
-                    JSONObject().put("content", content).put("input_mode", "TEXT"),
-                )
+                val body = JSONObject().put("content", content).put("input_mode", inputMode)
+                if (presetId != null) body.put("preset_id", presetId)
+                ShiyuanApi.post("/api/v1/wishes", body)
             }
         }
         wishId = wish.getString("wish_id")
@@ -343,6 +380,46 @@ private class ShiyuanSession(context: Context) {
         } else {
             loadCandidates()
         }
+    }
+
+    private suspend fun transcribeOnce(bytes: ByteArray): JSONObject =
+        io { authed { ShiyuanApi.transcribe(bytes, VOICE_FILENAME, VOICE_MIME) } }
+
+    suspend fun transcribeVoice(bytes: ByteArray): String {
+        val result = try {
+            transcribeOnce(bytes)
+        } catch (e: ApiError) {
+            if (!shouldRetryAsr(e.code)) throw e
+            transcribeOnce(bytes)
+        } catch (e: IOException) {
+            transcribeOnce(bytes)
+        }
+        val text = result.optString("text").trim()
+        if (text.isEmpty()) throw ApiError("ASR_EMPTY_TRANSCRIPT", "没听清，请再说一次")
+        return text
+    }
+
+    fun launchVoice(scope: CoroutineScope, block: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                block()
+            } catch (e: Exception) {
+                val message = when (e) {
+                    is ApiError -> e.message ?: "没听清，请再说一次"
+                    is IOException -> "连不上服务，请检查网络或服务器地址"
+                    else -> e.message ?: "没听清，请再说一次"
+                }
+                screen = Screen.VoiceFallback(message)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun showTranscribe(text: String) {
+        screen = Screen.Transcribe(text)
     }
 
     suspend fun answer(value: String?) {
@@ -506,6 +583,20 @@ private class ShiyuanSession(context: Context) {
         loadCurrent(card.planId)
     }
 
+    suspend fun nextExample(card: TaskCard, onNoMore: () -> Unit) {
+        val result = io {
+            authed {
+                ShiyuanApi.post("/api/v1/plans/${card.planId}/current-task/next-variant", JSONObject())
+            }
+        }
+        val current = result.optJSONObject("current_task")
+        if (result.optBoolean("changed") && current != null) {
+            screen = Screen.DoTask(readCard(current, card.planId, card.total), null)
+        } else {
+            onNoMore()
+        }
+    }
+
     suspend fun refreshWorks() {
         val works = io { authed { ShiyuanApi.get("/api/v1/works") } }
         val items = ArrayList<WorkItem>()
@@ -549,10 +640,82 @@ private class ShiyuanSession(context: Context) {
         message = json.text("message"),
         fromTaskTitle = json.text("from_task_title"),
         fromDifficulty = json.optInt("from_difficulty", 0),
+        fromActionText = json.text("from_action_text"),
+        fromExplanationText = json.textOrNull("from_explanation_text"),
         toTaskTitle = json.textOrNull("to_task_title"),
         toDifficulty = if (json.isNull("to_difficulty")) null else json.optInt("to_difficulty"),
+        toActionText = json.textOrNull("to_action_text"),
         variantAfter = if (json.isNull("variant_after")) null else json.optInt("variant_after"),
+        variantExplanationAfter = json.textOrNull("variant_explanation_after"),
     )
+}
+
+// 用系统自带的朗读引擎把任务卡念出来：不联网、不花钱；手机没装中文语音包时提示一句。
+private class Speaker(context: Context) {
+    private val appContext = context.applicationContext
+    private var engine: TextToSpeech? = null
+    private var initialized = false
+    private var initOk = false
+    private var languageChecked = false
+    private var languageOk = false
+    private var failed = false
+    private var pending: String? = null
+
+    init {
+        engine = TextToSpeech(appContext) { status -> onInit(status) }
+    }
+
+    private fun onInit(status: Int) {
+        initialized = true
+        initOk = status == TextToSpeech.SUCCESS
+        if (!initOk) {
+            failed = true
+            pending = null
+            return
+        }
+        pending?.let { text ->
+            pending = null
+            speak(text)
+        }
+    }
+
+    fun speak(text: String) {
+        if (text.isBlank()) return
+        if (failed) {
+            Toast.makeText(appContext, "这台手机暂时不能朗读", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!initialized) {
+            pending = text
+            return
+        }
+        val tts = engine
+        if (!initOk || tts == null) {
+            failed = true
+            Toast.makeText(appContext, "这台手机暂时不能朗读", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!languageChecked) {
+            languageChecked = true
+            val result = tts.setLanguage(Locale.SIMPLIFIED_CHINESE)
+            languageOk = result != TextToSpeech.LANG_MISSING_DATA &&
+                result != TextToSpeech.LANG_NOT_SUPPORTED && result >= 0
+        }
+        if (!languageOk) {
+            failed = true
+            Toast.makeText(appContext, "这台手机暂时不能朗读", Toast.LENGTH_SHORT).show()
+            return
+        }
+        tts.stop()
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "shiyuan-task")
+    }
+
+    fun release() {
+        pending = null
+        engine?.stop()
+        engine?.shutdown()
+        engine = null
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -591,7 +754,7 @@ private fun ShiyuanRoot() {
                     when (val state = session.screen) {
                         is Screen.Home -> HomeScreen(session, scope)
                         is Screen.Settings -> SettingsScreen(session, scope)
-                        is Screen.Input -> InputScreen(state, session)
+                        is Screen.Input -> InputScreen(state, session, scope)
                         is Screen.Confirm -> ConfirmScreen(state, session, scope)
                         is Screen.Clarify -> ClarifyScreen(state, session, scope)
                         is Screen.Candidates -> CandidatesScreen(state, session, scope)
@@ -599,6 +762,8 @@ private fun ShiyuanRoot() {
                         is Screen.Done -> DoneScreen(state, session, scope)
                         is Screen.Works -> WorksScreen(state, session, scope)
                         is Screen.Failed -> FailedScreen(state, session)
+                        is Screen.Transcribe -> TranscribeScreen(state, session, scope)
+                        is Screen.VoiceFallback -> VoiceFallbackScreen(state, session, scope)
                     }
                     if (session.busy) {
                         CircularProgressIndicator(modifier = Modifier.padding(top = ShiyuanDimens.gapSm))
@@ -831,30 +996,240 @@ private fun ServerUrlDialog(session: ShiyuanSession, scope: CoroutineScope, onCl
 }
 
 @Composable
-private fun InputScreen(state: Screen.Input, session: ShiyuanSession) {
+private fun InputScreen(state: Screen.Input, session: ShiyuanSession, scope: CoroutineScope) {
     var content by remember(state.draft) { mutableStateOf(state.draft) }
+    var recording by remember { mutableStateOf(false) }
+    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var voiceFile by remember { mutableStateOf<File?>(null) }
+    var showVoiceNotice by remember { mutableStateOf(false) }
     val context = LocalContext.current
+
+    fun cleanupRecorder() {
+        val current = recorder
+        recorder = null
+        recording = false
+        if (current != null) {
+            runCatching { current.stop() }
+            runCatching { current.reset() }
+            runCatching { current.release() }
+        }
+        voiceFile?.let { file -> runCatching { file.delete() } }
+        voiceFile = null
+    }
+
+    fun stopAndUpload() {
+        val current = recorder ?: return
+        recorder = null
+        recording = false
+        val file = voiceFile
+        voiceFile = null
+        val stopped = runCatching { current.stop() }
+        runCatching { current.reset() }
+        runCatching { current.release() }
+        if (stopped.isFailure || file == null) {
+            file?.let { leftover -> runCatching { leftover.delete() } }
+            Toast.makeText(context, "没录上，再说一次", Toast.LENGTH_SHORT).show()
+            return
+        }
+        session.launchVoice(scope) {
+            val bytes = try {
+                withContext(Dispatchers.IO) { file.readBytes() }
+            } catch (e: IOException) {
+                withContext(Dispatchers.IO) { runCatching { file.delete() } }
+                throw ApiError("VOICE_FILE_MISSING", "没录上，再说一次")
+            }
+            try {
+                session.showTranscribe(session.transcribeVoice(bytes))
+            } finally {
+                withContext(Dispatchers.IO) { runCatching { file.delete() } }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun createRecorder(): MediaRecorder =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else MediaRecorder()
+
+    fun startRecording() {
+        if (recording || session.busy) return
+        val file = File(context.cacheDir, VOICE_CACHE_NAME)
+        runCatching { if (file.exists()) file.delete() }
+        val fresh = createRecorder()
+        try {
+            fresh.setAudioSource(MediaRecorder.AudioSource.MIC)
+            fresh.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            fresh.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            fresh.setMaxDuration(MAX_VOICE_MS)
+            fresh.setOutputFile(file.absolutePath)
+            fresh.setOnInfoListener { _, what, _ ->
+                if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) stopAndUpload()
+            }
+            fresh.prepare()
+            fresh.start()
+        } catch (e: Exception) {
+            runCatching { fresh.reset() }
+            runCatching { fresh.release() }
+            runCatching { file.delete() }
+            Toast.makeText(context, "麦克风用不了，先打字吧", Toast.LENGTH_SHORT).show()
+            return
+        }
+        recorder = fresh
+        voiceFile = file
+        recording = true
+    }
+
+    fun hasMicPermission(): Boolean =
+        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            startRecording()
+        } else {
+            Toast.makeText(context, "没有麦克风权限，先打字吧", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun startVoiceNow() {
+        if (hasMicPermission()) {
+            startRecording()
+        } else {
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    fun beginVoice() {
+        if (session.busy || recording) return
+        if (!session.voiceNoticeAccepted) {
+            showVoiceNotice = true
+        } else {
+            startVoiceNow()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { cleanupRecorder() }
+    }
+
     ScreenTitle("记录我的愿望")
     Text("您想做成一件什么事？说给我听听，或者打出来。", style = MaterialTheme.typography.bodyLarge)
+    when {
+        session.asrAvailable && recording -> {
+            Text(
+                "正在听您说，最多 60 秒。",
+                modifier = Modifier.announcesWhenItChanges(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            BigButton("说完了，转成字", enabled = !session.busy) { stopAndUpload() }
+            QuietButton("不说了，取消", enabled = !session.busy) { cleanupRecorder() }
+        }
+        session.asrAvailable -> {
+            BigButton("点一下，开始说话", enabled = !session.busy) { beginVoice() }
+            Text(
+                "也可以直接在下面打字。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        else -> Text(
+            "语音输入还没开通，先打字吧。",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
     OutlinedTextField(
         value = content,
         onValueChange = { content = it },
         modifier = Modifier.fillMaxWidth(),
+        enabled = !recording,
         minLines = 3,
         textStyle = MaterialTheme.typography.bodyLarge,
     )
-    BigButton("下一步，确认一下", enabled = content.isNotBlank() && !session.busy) {
-        session.confirmWish(content.trim())
+    if (session.asrAvailable) {
+        QuietButton(
+            "下一步，确认一下",
+            enabled = content.isNotBlank() && !session.busy && !recording,
+        ) {
+            session.confirmWish(content.trim())
+        }
+    } else {
+        BigButton("下一步，确认一下", enabled = content.isNotBlank() && !session.busy) {
+            session.confirmWish(content.trim())
+        }
     }
-    QuietButton("说句话（即将开放）") {
-        Toast.makeText(context, "语音输入还在准备中，先打字吧", Toast.LENGTH_SHORT).show()
-    }
-    QuietButton("回首页") { session.goHome() }
+    QuietButton("回首页", enabled = !session.busy) { session.goHome() }
     Text(
         "比如：我想在阳台上种点花，让我妈高兴高兴",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+
+    if (showVoiceNotice) {
+        AlertDialog(
+            onDismissRequest = { showVoiceNotice = false },
+            title = {
+                Text(
+                    "先用语音说一句？",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(ShiyuanDimens.gapMd)) {
+                    Text(
+                        "您说的话只用来转成文字，转完就不会留在服务器上。同意后我们才上传录音。",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    BigButton("知道啦，开始说", enabled = !session.busy) {
+                        showVoiceNotice = false
+                        session.acceptVoiceNotice()
+                        startVoiceNow()
+                    }
+                    QuietButton("先打字") { showVoiceNotice = false }
+                }
+            },
+            confirmButton = {},
+        )
+    }
+}
+
+@Composable
+private fun TranscribeScreen(state: Screen.Transcribe, session: ShiyuanSession, scope: CoroutineScope) {
+    var text by remember(state.text) { mutableStateOf(state.text) }
+    ScreenTitle("我听到的是这句")
+    Text("您看是不是您想说的？不对就点一下改一改。", style = MaterialTheme.typography.bodyLarge)
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it },
+        modifier = Modifier.fillMaxWidth(),
+        minLines = 3,
+        textStyle = MaterialTheme.typography.bodyLarge,
+    )
+    BigButton("就是这样", enabled = text.isNotBlank() && !session.busy) {
+        session.launch(scope) { session.submitWish(text.trim(), inputMode = "VOICE") }
+    }
+    QuietButton("再说一次", enabled = !session.busy) { session.openInput() }
+    QuietButton("回去打字改", enabled = !session.busy) { session.editWish(text) }
+    QuietButton("回首页", enabled = !session.busy) { session.goHome() }
+}
+
+@Composable
+private fun VoiceFallbackScreen(state: Screen.VoiceFallback, session: ShiyuanSession, scope: CoroutineScope) {
+    ScreenTitle("我还没听清")
+    Text(state.message.ifBlank { "没听清，请再说一次" }, style = MaterialTheme.typography.bodyLarge)
+    Text(
+        "咱们换个办法：先点一句最像您心意的常见心愿，或者回去自己打字。",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    voiceFallbackPresets().forEach { (content, presetId) ->
+        BigButton(content, enabled = !session.busy) {
+            session.launch(scope) { session.submitWish(content, inputMode = "PRESET", presetId = presetId) }
+        }
+    }
+    QuietButton("还是打字吧", enabled = !session.busy) { session.openInput() }
+    QuietButton("回首页", enabled = !session.busy) { session.goHome() }
 }
 
 @Composable
@@ -939,6 +1314,11 @@ private fun DoTaskScreen(state: Screen.DoTask, session: ShiyuanSession, scope: C
     var note by remember(card.planItemId, card.variantNo) { mutableStateOf("") }
     var picked by remember(card.planItemId, card.variantNo) { mutableStateOf<PickedPhoto?>(null) }
     val context = LocalContext.current
+    val speaker = remember { Speaker(context.applicationContext) }
+    DisposableEffect(speaker) {
+        onDispose { speaker.release() }
+    }
+    var speechPlayed by remember(card.planItemId, card.variantNo) { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             scope.launch {
@@ -988,6 +1368,21 @@ private fun DoTaskScreen(state: Screen.DoTask, session: ShiyuanSession, scope: C
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+    QuietButton(
+        label = if (speechPlayed) "再听一遍" else "听一遍",
+        enabled = !session.busy,
+    ) {
+        speaker.speak(
+            taskSpeechText(
+                card.title,
+                card.explanationText,
+                card.actionText,
+                card.criteriaText,
+                card.materials,
+            )
+        )
+        speechPlayed = true
+    }
 
     OutlinedTextField(
         value = note,
@@ -1023,6 +1418,13 @@ private fun DoTaskScreen(state: Screen.DoTask, session: ShiyuanSession, scope: C
     QuietButton("有点难", enabled = !session.busy) {
         session.launch(scope) { session.reportTooHard(card) }
     }
+    QuietButton("换个例子", enabled = !session.busy) {
+        session.launch(scope) {
+            session.nextExample(card) {
+                Toast.makeText(context, "暂时只有这一种讲法", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     QuietButton("先不做了", enabled = !session.busy) {
         session.launch(scope) { session.giveUp(card) }
     }
@@ -1038,48 +1440,78 @@ private fun SuggestionDialog(
     session: ShiyuanSession,
     scope: CoroutineScope,
 ) {
+    val toTitle = suggestion.toTaskTitle
+    val hasVariant = suggestion.variantAfter != null
+    val title = when {
+        toTitle != null -> "要不要换个更容易的？"
+        hasVariant -> "要不要换一种讲法？"
+        else -> "先歇一歇，好吗？"
+    }
     AlertDialog(
         onDismissRequest = {
             session.launch(scope) { session.decide(card, suggestion.adjustmentId, "DISMISS") }
         },
         title = {
             Text(
-                "要不要换个更容易的？",
+                title,
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(ShiyuanDimens.gapMd)) {
                 Text(suggestion.message, style = MaterialTheme.typography.bodyLarge)
-                val toTitle = suggestion.toTaskTitle
                 if (toTitle != null) {
+                    SectionTitle("现在这一步")
+                    Text(
+                        suggestion.fromActionText.ifBlank { suggestion.fromTaskTitle },
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    SectionTitle("改小后这一步")
+                    Text(
+                        suggestion.toActionText ?: toTitle,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
                     Text(
                         "原来：${suggestion.fromTaskTitle}（难度 ${suggestion.fromDifficulty} 级）",
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
                         "换成：$toTitle（难度 ${suggestion.toDifficulty ?: suggestion.fromDifficulty} 级）",
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                } else if (suggestion.variantAfter != null) {
+                } else if (hasVariant) {
+                    SectionTitle("现在这一步")
+                    Text(
+                        suggestion.fromExplanationText ?: suggestion.fromTaskTitle,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    suggestion.variantExplanationAfter?.takeIf { it.isNotBlank() }?.let { after ->
+                        SectionTitle("改小后这一步")
+                        Text(after, style = MaterialTheme.typography.bodyLarge)
+                    }
                     Text(
                         "还是做「${suggestion.fromTaskTitle}」，只换一种更容易听懂的讲法。",
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Text(
-                    "您同意才会换，不同意就还按原来的做。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                BigButton(
-                    label = "同意，换一换",
-                    enabled = !session.busy,
-                ) {
-                    session.launch(scope) { session.decide(card, suggestion.adjustmentId, "ACCEPT") }
+                if (toTitle != null || hasVariant) {
+                    Text(
+                        "您同意才会换，不同意就还按原来的做。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    BigButton(
+                        label = if (toTitle != null) "同意，降一级" else "同意，换讲法",
+                        enabled = !session.busy,
+                    ) {
+                        session.launch(scope) { session.decide(card, suggestion.adjustmentId, "ACCEPT") }
+                    }
                 }
                 QuietButton(
-                    label = "还是按原来的做",
+                    label = "先不降",
                     enabled = !session.busy,
                 ) {
                     session.launch(scope) { session.decide(card, suggestion.adjustmentId, "DECLINE") }

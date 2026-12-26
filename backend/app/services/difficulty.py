@@ -5,14 +5,8 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..config import get_settings
 from ..models import DifficultyAdjustment, PlanItem, Task, TaskAttempt, TaskVariant
-
-THRESHOLD_SCORE = 2
-SCORE_SELF_TOO_HARD = 2
-SCORE_INCOMPLETE_STREAK = 2
-SCORE_HELP = 1
-INCOMPLETE_STREAK_TRIGGER = 2
-HELP_COUNT_TRIGGER = 2
 
 TRIGGER_PRIORITY = ("SELF_TOO_HARD", "INCOMPLETE_STREAK", "HELP_THRESHOLD")
 
@@ -26,12 +20,16 @@ class Suggestion:
 def score_attempt(
     *, consecutive_incomplete_count: int = 0, help_count: int = 0, self_rating: str | None = None
 ) -> tuple[int, dict[str, int]]:
+    settings = get_settings()
     parts = {
-        "SELF_TOO_HARD": SCORE_SELF_TOO_HARD if self_rating == "TOO_HARD" else 0,
+        "SELF_TOO_HARD": settings.difficulty_self_too_hard_score if self_rating == "TOO_HARD" else 0,
         "INCOMPLETE_STREAK": (
-            SCORE_INCOMPLETE_STREAK if consecutive_incomplete_count >= INCOMPLETE_STREAK_TRIGGER else 0
+            settings.difficulty_incomplete_streak_score
+            if consecutive_incomplete_count >= settings.difficulty_incomplete_streak_trigger
+            else 0
         ),
-        "HELP_THRESHOLD": SCORE_HELP * min(max(help_count, 0), HELP_COUNT_TRIGGER),
+        "HELP_THRESHOLD": settings.difficulty_help_score
+        * min(max(help_count, 0), settings.difficulty_help_trigger),
     }
     return sum(parts.values()), parts
 
@@ -44,7 +42,7 @@ def evaluate(
         help_count=help_count,
         self_rating=self_rating,
     )
-    if score < THRESHOLD_SCORE:
+    if score < get_settings().difficulty_threshold_score:
         return None
     for trigger in TRIGGER_PRIORITY:
         if parts[trigger] > 0:
@@ -64,7 +62,20 @@ def pending_adjustment(db: Session, plan_item_id: str) -> DifficultyAdjustment |
     )
 
 
-def _next_variant_cursor(db: Session, task_id: str, variant_cursor: int) -> int | None:
+def _explanation_for(db: Session, task_id: str, variant_cursor: int) -> str | None:
+    variants = list(
+        db.scalars(select(TaskVariant).where(TaskVariant.task_id == task_id).order_by(TaskVariant.variant_no))
+    )
+    if not variants:
+        return None
+    wanted = variant_cursor + 1
+    chosen = next((v for v in variants if v.variant_no == wanted), None)
+    if chosen is None:
+        chosen = next((v for v in variants if v.is_primary), variants[0])
+    return chosen.explanation_text
+
+
+def next_variant_cursor(db: Session, task_id: str, variant_cursor: int) -> int | None:
     """variant_cursor 从 0 开始，展示第 cursor+1 种讲法；返回下一个能换到的游标。"""
     wanted_no = variant_cursor + 2
     for variant in db.scalars(
@@ -81,7 +92,7 @@ def create_adjustment(
     from_task = db.get(Task, item.current_task_id)
     to_task_id = from_task.easier_task_id if from_task else None
     variant_before = item.variant_cursor
-    variant_after = None if to_task_id else _next_variant_cursor(db, item.current_task_id, variant_before)
+    variant_after = None if to_task_id else next_variant_cursor(db, item.current_task_id, variant_before)
 
     adjustment = DifficultyAdjustment(
         plan_item_id=item.id,
@@ -94,7 +105,7 @@ def create_adjustment(
             "consecutive_incomplete_count": item.consecutive_incomplete_count,
             "help_count": item.help_count,
             "self_rating": attempt.self_rating,
-            "threshold": THRESHOLD_SCORE,
+            "threshold": get_settings().difficulty_threshold_score,
             "trigger_type": suggestion.trigger_type,
             "score": suggestion.score,
         },
@@ -113,10 +124,16 @@ def suggestion_payload(db: Session, adjustment: DifficultyAdjustment) -> dict:
 
     if to_task is not None:
         message = f"这个任务有点难，我们换一个更简单的：《{to_task.title}》"
-    elif adjustment.variant_after:
+    elif adjustment.variant_after is not None:
         message = f"这个任务有点难，我换一种讲法，再陪您做一遍《{from_task.title if from_task else ''}》"
     else:
         message = "这个任务有点难，先歇一歇，等您想做了再来"
+
+    variant_explanation_after = (
+        _explanation_for(db, adjustment.from_task_id, adjustment.variant_after)
+        if to_task is None and adjustment.variant_after is not None
+        else None
+    )
 
     return {
         "adjustment_id": adjustment.id,
@@ -125,9 +142,15 @@ def suggestion_payload(db: Session, adjustment: DifficultyAdjustment) -> dict:
         "from_task_id": adjustment.from_task_id,
         "from_task_title": from_task.title if from_task else "",
         "from_difficulty": from_task.difficulty if from_task else 0,
+        "from_action_text": from_task.action_text if from_task else "",
+        "from_explanation_text": (
+            _explanation_for(db, adjustment.from_task_id, adjustment.variant_before) if from_task else None
+        ),
         "to_task_id": adjustment.to_task_id,
         "to_task_title": to_task.title if to_task else None,
         "to_difficulty": to_task.difficulty if to_task else None,
+        "to_action_text": to_task.action_text if to_task else None,
         "variant_after": adjustment.variant_after,
+        "variant_explanation_after": variant_explanation_after,
         "message": message,
     }

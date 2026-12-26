@@ -4,7 +4,9 @@ from __future__ import annotations
 def test_health(client):
     response = client.get("/healthz")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["features"] == {"asr": False, "llm": False, "admin": True}
 
 
 def test_token_required_when_demo_mode_off(client):

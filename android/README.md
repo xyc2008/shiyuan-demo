@@ -2,7 +2,7 @@
 
 Kotlin + Jetpack Compose 原生工程，只通过 HTTP 调后端接口（`docs/API约定.md`），不直连数据库、不调模型服务（模型密钥只在后端）。
 
-> 当前状态：**已编译通过，未上真机/模拟器**。本机装了 Android SDK platform 34（`../.toolchain/android-sdk`），用 Gradle 8.13 离线编出 `app/build/outputs/apk/debug/app-debug.apk`（约 8.4 MB），`./gradlew testDebugUnitTest` 13 条 JVM 单测全绿；界面交互和联调还没在真机/模拟器上点过。页面已扩到：首页探活与「继续上次」、愿望输入、确认、追问、候选卡、任务卡、难度确认弹层、完成页、我的作品（按日期分组并可补一句话/照片）、设置页（字号三档 / 改服务器地址 / 清空本机数据）、出错页；匿名 token、服务器地址与字号存本地，重启不用重领也不再丢字号。
+> 当前状态：**已编译通过，未上真机/模拟器**。本机装了 Android SDK platform 34（`../.toolchain/android-sdk`），用 Gradle 8.13 离线编出 `app/build/outputs/apk/debug/app-debug.apk`（约 8.4 MB），`./gradlew testDebugUnitTest` 20 条 JVM 单测全绿；界面交互和联调还没在真机/模拟器上点过。页面已扩到：首页探活与「继续上次」、愿望输入（打字或语音）、确认、转写确认页（「我听到的是这句」）、语音失败兜底页、追问、候选卡、任务卡、难度确认弹层、完成页、我的作品（按日期分组并可补一句话/照片）、设置页（字号三档 / 改服务器地址 / 清空本机数据）、出错页；匿名 token、服务器地址、字号与语音告知同意存本地，重启不用重领也不再丢字号。
 
 ## 命令行编译（本机已验证）
 
@@ -33,7 +33,9 @@ export ANDROID_SDK_ROOT="$ANDROID_HOME"
 | 首页 | `GET /healthz` | 显示「服务已连接 / 未连接」与当前服务器地址；未连接时可「再试一次」重新探活；四个入口：记录我的愿望 / 继续上次没做完的 / 我的作品 / 设置。首页不领 token。「改服务器地址」已挪进设置页。 |
 | 设置 | `GET /healthz`（清空后重新探活） | 字号三档「标准 / 大一点 / 更大」（倍率 1.0 / 1.15 / 1.3，乘进 Typography，选完马上生效并存本地；当前档显示「（正在用）」）；服务器地址与「改服务器地址」弹窗（保存后清旧 token）；「清空本机数据，重新来一遍」有二次确认，只清本机登录/地址/字号，不动服务器上的作品；关于与版本号；回首页。 |
 | 「继续上次没做完的」 | `GET /api/v1/plans` → `GET /api/v1/plans/{id}/current-task` | 在 `plans` 里找最新一条 `status=ACTIVE` 且 `current_plan_item_id` 非空的计划，直接回到当前任务卡；没有可续做的计划就弹提示「还没有没做完的任务，先记录一个愿望吧」。 |
-| 许愿输入 | 无 | 大白字输入框 +「下一步，确认一下」；语音入口是占位按钮，点了只弹提示「语音输入还在准备中，先打字吧」。 |
+| 许愿输入 | 无（点语音才 `POST /api/v1/asr/transcriptions`） | 大白字输入框 +「下一步，确认一下」。服务器 `healthz.features.asr=true` 时语音是主按钮「点一下，开始说话」（再点「说完了，转成字」结束，不用按住说话；最多 60 秒）；首次点语音先弹告知弹窗「知道啦，开始说」才申请麦克风权限并上传；没开通时只显示「语音输入还没开通，先打字吧」，`下一步` 仍是主按钮（单屏只留一个主按钮）；录音文件写在 `cacheDir/wish_voice.m4a`，传完或取消即删。 |
+| 转写确认页（我听到的是这句） | `POST /api/v1/asr/transcriptions` → `POST /api/v1/wishes`（`input_mode=VOICE`） | 转写文字可改；主按钮「就是这样」才发愿望；「再说一次」回输入页重录，「回去打字改」把转写文字带回输入框，「回首页」放弃。 |
+| 语音失败兜底页（我还没听清） | `POST /api/v1/wishes`（`input_mode=PRESET` + `preset_id`） | 识别失败只自动重试一次（仅 `ASR_FAILED` / `ASR_EMPTY_TRANSCRIPT` / 网络抖动值得重试）；还是不行才进这页：给两句最常见的园艺心愿点选（`preset_garden_1` / `preset_garden_2`，规则解析能直接出卡、不会再追问），或「还是打字吧」「回首页」。 |
 | 确认页（我听到的是这句） | `POST /api/v1/wishes`（首次需要时先 `POST /api/v1/users/anonymous` 领 token） | 把原文再给人看一遍，可以改；点「就这一句，确认」才发愿望。返回 `NEEDS_CLARIFICATION` 进追问页，否则直接进候选卡。 |
 | 追问（最多一题） | `POST /api/v1/wishes/{id}/clarifications` | `selected_value` 取 `options[].value` 字符串；也可跳过（`skipped:true`）。 |
 | 三张候选卡 | `GET /api/v1/wishes/{id}/recommendations` | 每张显示标题、难度几级、大约多少分钟、推荐理由；`fallback=true` 时提示「还在学，先给通用入门小事」。每张卡底部「就做这一件」。 |
@@ -49,7 +51,7 @@ export ANDROID_SDK_ROOT="$ANDROID_HOME"
 
 接口字段与错误码以 `docs/API约定.md` 为准；错误响应统一 `{"error":{"code","message"}}`，`ShiyuanApi` 直接把 `message` 抛给界面显示。
 
-- **本地持久化**：`SharedPreferences`（`shiyuan_prefs`：`access_token`、`base_url`、`font_size`），重启 App 不用重新领匿名用户，字号也记得住。
+- **本地持久化**：`SharedPreferences`（`shiyuan_prefs`：`access_token`、`base_url`、`font_size`、`voice_notice`），重启 App 不用重新领匿名用户，字号也记得住，同意过一次语音告知不再重复问（「清空本机数据」会一并清掉 `voice_notice`）。`asrAvailable` 不落盘，每次探活 `GET /healthz` 现取。
 - **尝试被后端关掉**：`complete` 返回 `409 ATTEMPT_STALE`（任务已被换掉）或 `409 ATTEMPT_NOT_ACTIVE`（只换了讲法或尝试已不在进行中）时，界面自动清掉旧尝试并重新拉 `current-task`，不会卡在旧卡上。
 - **适老化基线**（可借鉴 `For-The-Elder`，部分已由 JVM 单测守住）：
   - 正文 20sp 起（bodyLarge 30/20、bodyMedium 18/27、bodySmall 16/24），标题 19–40sp；语义字号三档「标准 / 大一点 / 更大」= 倍率 1.0 / 1.15 / 1.3 **乘进 Typography**（不是改系统 fontScale，界面内部一致可控）。
@@ -63,14 +65,17 @@ export ANDROID_SDK_ROOT="$ANDROID_HOME"
 
 ## 单测（JVM，不依赖设备）
 
-`app/src/test/java/com/shiyuan/app/` 两条，`./gradlew testDebugUnitTest` 跑，共 13 条：
+`app/src/test/java/com/shiyuan/app/` 三条，`./gradlew testDebugUnitTest` 跑，共 20 条：
 
-- `PaletteContrastTest`：读 `ui/theme/Color.kt` 源码解析色值算 WCAG 对比度（亮/暗正文 ≥7、容器文字 ≥7、描边 ≥3、error 红 ≥7），并断言 `Theme.kt` 的 `outline` 接线与 `Dimens.kt` 的 64/72/16dp。
-- `ScrollHintTest`：`shouldShowScrollHint` 的 8 格真值表 + 滑走退场/滑回再出 + `ScrollHint.kt` 不许 import `android.*` / `androidx.*` + `MainActivity.kt` 确实用了它和语义标题。
+- `PaletteContrastTest`：读 `ui/theme/Color.kt` 源码解析色值算 WCAG 对比度（亮/暗正文 ≥7、容器文字 ≥7、描边 ≥3、error 红 ≥7），并断言 `Theme.kt` 的 `outline` 接线与 `Dimens.kt` 的 64/72/16dp。（8 条）
+- `ScrollHintTest`：`shouldShowScrollHint` 的 8 格真值表 + 滑走退场/滑回再出 + `ScrollHint.kt` 不许 import `android.*` / `androidx.*` + `MainActivity.kt` 确实用了它和语义标题。（5 条）
+- `VoiceFlowTest`：Manifest 声明了 `RECORD_AUDIO`、`ShiyuanApi` 打的是 `/api/v1/asr/transcriptions`、`MainActivity` 接好了语音流程（`VOICE` / `PRESET` / `input_mode` / `preset_id` / 「就是这样」/「再说一次」/ `asrAvailable` / 「说完了，转成字」/「点一下，开始说话」，且旧占位提示已删）、`Voice.kt` 不许 import `android.*` / `androidx.*`、`shouldRetryAsr` 真值表（3 条重试 + 10 条不重试）、兜底预设 2 条互不相同、语音常量与后端上限一致（60 秒 / `audio/mp4` / `wish.m4a`）。（7 条）
 
 ## 这里没做 / 留给 B
 
-- 语音输入（ASR）、语音播报（TTS）、讲解音频：首版不做（裁决 D5）；后端有占位 `POST /api/v1/asr/transcriptions`（恒返回 `503 ASR_NOT_CONFIGURED`），**前端语音按钮故意还不调它**，只弹「语音输入还在准备中，先打字吧」。
+- 语音播报（TTS）、讲解音频：仍未做。语音**转文字**（ASR）v2 已接：客户端录到 `cacheDir/wish_voice.m4a`（AAC in MP4，最多 60 秒）后传 `POST /api/v1/asr/transcriptions`，由后端统一调云端识别（密钥只在服务端），服务端不长期保存音频，客户端传完就删；后端 `ASR_ENABLED=false` 时返回 `503 ASR_NOT_CONFIGURED`，输入页自动退回「语音输入还没开通，先打字吧」。
+- 语音交互取舍：用「点一下开始 / 点一下停」而不是按住说话（手抖按不住）；到 60 秒由 `MediaRecorder.setMaxDuration` 自动停并转写；没有波形、音量条和倒计时数字，只有「正在听您说，最多 60 秒」。
+- 录音只在真机上才验得了：文件格式（MP4/AAC → `audio/mp4`）和后端按文件头做的格式校验按代码对齐，但本机没真机/模拟器，**录出来的文件能不能被真实 ASR 服务接受尚未验证**。
 - 示例图：`example_image_url` 后端当前恒为 `null`，界面不预留位置。
 - 跨进程断点续做只做到「计划级」：重进 App 回首页，点「继续上次没做完的」靠 `GET /api/v1/plans` 找回最新进行中的任务；更细的（比如上次停在任务卡的滚动位置、正在填的备注草稿）不保存。
 - 字号档只影响应用内文字，不覆盖系统字号设置；暗色只跟随系统，没有 App 内开关；没有横屏/平板专门布局（单列滚动，宽屏上内容直接拉满）。

@@ -5,7 +5,13 @@ from ..db import get_db
 from ..deps import get_current_user
 from ..errors import ApiError
 from ..models import User
-from ..schemas import CurrentTaskResponse, PlanCreateRequest, PlanListResponse, PlanResponse
+from ..schemas import (
+    CurrentTaskResponse,
+    NextVariantResponse,
+    PlanCreateRequest,
+    PlanListResponse,
+    PlanResponse,
+)
 from ..services import learning
 
 router = APIRouter(prefix="/api/v1/plans", tags=["plans"])
@@ -39,3 +45,12 @@ def get_current_task(
     if payload is None:
         raise ApiError(409, "PLAN_COMPLETED", "这个计划的任务都完成啦")
     return payload
+
+
+@router.post("/{plan_id}/current-task/next-variant", response_model=NextVariantResponse)
+def next_variant(
+    plan_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    return learning.next_task_variant(db, user, plan_id)
